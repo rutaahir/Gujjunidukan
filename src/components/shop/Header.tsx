@@ -57,7 +57,6 @@ export function Logo({ light = false }: { light?: boolean }) {
 export function Header() {
   const [scrolled, setScrolled] = useState(false);
   const [mega, setMega] = useState(false);
-  const [more, setMore] = useState(false);
   const [locOpen, setLocOpen] = useState(false);
   const [mobile, setMobile] = useState(false);
   const [q, setQ] = useState("");
@@ -84,14 +83,15 @@ export function Header() {
     setMega(false);
   }, [path]);
 
+  const catalogProducts = useStore((s) => s.catalogProducts);
   const suggestions = useMemo(
     () =>
       q.trim()
-        ? products
+        ? catalogProducts
             .filter((p) => (p.name + p.brand + p.category).toLowerCase().includes(q.toLowerCase()))
             .slice(0, 5)
         : [],
-    [q],
+    [q, catalogProducts],
   );
   const submit = (term = q) => {
     setFocus(false);
@@ -111,7 +111,7 @@ export function Header() {
         <div className="mx-auto max-w-[1440px] px-4 md:px-10">
           <div
             className={cn(
-              "flex items-center gap-4 border-b border-border/50 transition-all duration-500",
+              "relative z-30 flex items-center gap-4 border-b border-border/50 transition-all duration-500",
               scrolled ? "py-2" : "py-4",
             )}
           >
@@ -133,7 +133,7 @@ export function Header() {
                     initial={{ opacity: 0, y: -8 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -8 }}
-                    className="absolute left-6 top-12 w-56 rounded-2xl border border-border bg-card p-2 shadow-luxe"
+                    className="absolute left-6 top-12 z-50 w-56 rounded-2xl border border-border bg-card p-2 shadow-luxe"
                   >
                     <p className="px-3 py-2 text-xs uppercase tracking-widest text-muted-foreground">
                       Deliver to
@@ -346,12 +346,11 @@ export function Header() {
           </div>
           <nav
             className={cn(
-              "hidden items-center gap-1 transition-all duration-500 lg:flex",
+              "relative z-20 hidden items-center gap-1 transition-all duration-500 lg:flex",
               scrolled ? "py-1.5" : "py-3",
             )}
             onMouseLeave={() => {
               setMega(false);
-              setMore(false);
             }}
           >
             <button
@@ -394,43 +393,6 @@ export function Header() {
                 </Link>
               );
             })}
-            <div className="relative" onMouseEnter={() => setMore(true)}>
-              <button className="flex items-center gap-1 px-4 py-2 text-[15px] font-medium">
-                More <ChevronDown className="h-4 w-4" />
-              </button>
-              <AnimatePresence>
-                {more && (
-                  <motion.div
-                    initial={{ opacity: 0, y: -6 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0 }}
-                    className="absolute left-0 top-10 w-52 rounded-2xl border border-border bg-card p-2 shadow-luxe"
-                  >
-                    <Link
-                      to="/vendors"
-                      className="block rounded-lg px-3 py-2 text-sm hover:bg-muted"
-                    >
-                      All Sellers
-                    </Link>
-                    <Link
-                      to="/vendor-dashboard"
-                      className="block rounded-lg px-3 py-2 text-sm hover:bg-muted"
-                    >
-                      Seller Dashboard
-                    </Link>
-                    <Link to="/admin" className="block rounded-lg px-3 py-2 text-sm hover:bg-muted">
-                      Admin Console
-                    </Link>
-                    <Link
-                      to="/account"
-                      className="block rounded-lg px-3 py-2 text-sm hover:bg-muted"
-                    >
-                      My Account
-                    </Link>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
             <AnimatePresence>
               {mega && (
                 <motion.div
@@ -570,12 +532,16 @@ export function Header() {
                 <Link to="/seller" className="block rounded-lg px-3 py-2 hover:bg-muted">
                   Become a Seller
                 </Link>
-                <Link to="/vendor-dashboard" className="block rounded-lg px-3 py-2 hover:bg-muted">
-                  Seller Dashboard
-                </Link>
-                <Link to="/admin" className="block rounded-lg px-3 py-2 hover:bg-muted">
-                  Admin Console
-                </Link>
+                {(user?.role === "vendor" || user?.role === "admin") && (
+                  <Link to="/vendor-dashboard" className="block rounded-lg px-3 py-2 hover:bg-muted">
+                    Seller Dashboard
+                  </Link>
+                )}
+                {user?.role === "admin" && (
+                  <Link to="/admin" className="block rounded-lg px-3 py-2 hover:bg-muted">
+                    Admin Console
+                  </Link>
+                )}
               </div>
             </motion.aside>
           </motion.div>

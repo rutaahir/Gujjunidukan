@@ -1,9 +1,16 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { CommissionSettings } from "./pricing";
-import { vendors as seedVendors, type Vendor } from "./data";
+import {
+  products as seedProducts,
+  vendors as seedVendors,
+  type Product,
+  type Vendor,
+} from "./data";
 
 export type CartItem = { id: string; qty: number; variant?: string };
+const sameCartItem = (c: CartItem, id: string, variant?: string) =>
+  c.id === id && (variant === undefined || (c.variant ?? "") === (variant ?? ""));
 export type Order = {
   id: string;
   date: string;
@@ -29,12 +36,15 @@ export type AuthUser = {
   role: "customer" | "vendor" | "admin" | "support";
   tier: "Standard" | "Silver" | "Gold" | "Platinum";
   points: number;
+  vendorId?: string | null;
 };
 
 type State = {
   user: AuthUser | null;
   token: string | null;
   authModalOpen: boolean;
+  catalogProducts: Product[];
+  catalogVendors: Vendor[];
   cart: CartItem[];
   saved: CartItem[];
   wishlist: string[];
@@ -47,15 +57,18 @@ type State = {
   commission: CommissionSettings;
   vendorStatus: Record<string, Vendor["status"]>;
   vendorProducts: VendorProduct[];
+  setCatalog: (products: Product[], vendors?: Vendor[]) => void;
+  getProductById: (id: string) => Product | undefined;
+  getVendorById: (id: string) => Vendor | undefined;
   login: (user: AuthUser, token: string) => void;
   logout: () => void;
   updateUser: (patch: Partial<AuthUser>) => void;
   setAuthModalOpen: (b: boolean) => void;
-  add: (id: string, qty?: number, variant?: string) => void;
-  setQty: (id: string, qty: number) => void;
-  remove: (id: string) => void;
-  saveForLater: (id: string) => void;
-  moveToCart: (id: string) => void;
+  add: (id: string, qty?: number, variant?: string, maxStock?: number) => void;
+  setQty: (id: string, qty: number, variant?: string, maxStock?: number) => void;
+  remove: (id: string, variant?: string) => void;
+  saveForLater: (id: string, variant?: string) => void;
+  moveToCart: (id: string, variant?: string) => void;
   toggleWish: (id: string) => boolean;
   toggleCompare: (id: string) => void;
   view: (id: string) => void;
@@ -84,6 +97,16 @@ export const useStore = create<State>()(
       },
       token: "demo_token_valid",
       authModalOpen: false,
+      catalogProducts: seedProducts,
+      catalogVendors: seedVendors,
+      setCatalog: (catalogProducts, catalogVendors) =>
+        set((s) => ({
+          catalogProducts: catalogProducts.length > 0 ? catalogProducts : s.catalogProducts,
+          catalogVendors:
+            catalogVendors && catalogVendors.length > 0 ? catalogVendors : s.catalogVendors,
+        })),
+      getProductById: (id) => get().catalogProducts.find((p) => p.id === id),
+      getVendorById: (id) => get().catalogVendors.find((v) => v.id === id),
       login: (user, token) => set({ user, token, authModalOpen: false }),
       logout: () => set({ user: null, token: null }),
       updateUser: (patch) => set((s) => ({ user: s.user ? { ...s.user, ...patch } : null })),
@@ -165,41 +188,48 @@ export const useStore = create<State>()(
           status: "Draft",
         },
       ],
-      add: (id, qty = 1, variant) =>
+      add: (id, qty = 1, variant, maxStock = 10) =>
         set((s) => {
-          const ex = s.cart.find((c) => c.id === id);
+          const cap = Math.max(1, Math.min(10, maxStock));
+          const ex = s.cart.find((c) => c.id === id && (c.variant ?? "") === (variant ?? ""));
           return {
             cart: ex
               ? s.cart.map((c) =>
-                  c.id === id ? { ...c, qty: c.qty + qty, ...(variant ? { variant } : {}) } : c,
+                  c.id === id && (c.variant ?? "") === (variant ?? "")
+                    ? { ...c, qty: Math.min(cap, c.qty + qty) }
+                    : c,
                 )
-              : [...s.cart, variant ? { id, qty, variant } : { id, qty }],
+              : [...s.cart, variant ? { id, qty: Math.min(cap, qty), variant } : { id, qty: Math.min(cap, qty) }],
           };
         }),
-      setQty: (id, qty) =>
-        set((s) => ({
-          cart: s.cart.map((c) =>
-            c.id === id ? { ...c, qty: Math.max(1, Math.min(10, qty)) } : c,
-          ),
-        })),
-      remove: (id) => set((s) => ({ cart: s.cart.filter((c) => c.id !== id) })),
-      saveForLater: (id) =>
+      setQty: (id, qty, variant, maxStock = 10) =>
         set((s) => {
-          const it = s.cart.find((c) => c.id === id);
+          const cap = Math.max(1, Math.min(10, maxStock));
+          return {
+            cart: s.cart.map((c) =>
+              sameCartItem(c, id, variant) ? { ...c, qty: Math.max(1, Math.min(cap, qty)) } : c,
+            ),
+          };
+        }),
+      remove: (id, variant) =>
+        set((s) => ({ cart: s.cart.filter((c) => !sameCartItem(c, id, variant)) })),
+      saveForLater: (id, variant) =>
+        set((s) => {
+          const it = s.cart.find((c) => sameCartItem(c, id, variant));
           return it
             ? {
-                cart: s.cart.filter((c) => c.id !== id),
-                saved: [...s.saved.filter((x) => x.id !== id), it],
+                cart: s.cart.filter((c) => !sameCartItem(c, id, variant)),
+                saved: [...s.saved.filter((x) => !sameCartItem(x, id, variant)), it],
               }
             : {};
         }),
-      moveToCart: (id) =>
+      moveToCart: (id, variant) =>
         set((s) => {
-          const it = s.saved.find((c) => c.id === id);
+          const it = s.saved.find((c) => sameCartItem(c, id, variant));
           return it
             ? {
-                saved: s.saved.filter((c) => c.id !== id),
-                cart: [...s.cart.filter((x) => x.id !== id), it],
+                saved: s.saved.filter((c) => !sameCartItem(c, id, variant)),
+                cart: [...s.cart.filter((x) => !sameCartItem(x, id, variant)), it],
               }
             : {};
         }),
@@ -232,7 +262,13 @@ export const useStore = create<State>()(
     {
       name: "nexora-store",
       skipHydration: true,
-      partialize: ({ cartOpen: _c, authModalOpen: _a, ...rest }) => rest,
+      partialize: ({
+        cartOpen: _c,
+        authModalOpen: _a,
+        catalogProducts: _cp,
+        catalogVendors: _cv,
+        ...rest
+      }) => rest,
     },
   ),
 );

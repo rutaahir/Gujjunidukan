@@ -43,10 +43,20 @@ const PAGE = 8;
 
 function Shop() {
   const loadedProducts = Route.useLoaderData();
-  const products = loadedProducts && loadedProducts.length ? loadedProducts : defaultProducts;
+  const storeProducts = useStore((s) => s.catalogProducts);
+  const products =
+    loadedProducts && loadedProducts.length
+      ? loadedProducts
+      : storeProducts.length
+        ? storeProducts
+        : defaultProducts;
+  const maxCatalogPrice = Math.max(
+    160000,
+    ...products.map((p) => p.price),
+  );
   const { q, cat, sort: sortParam } = Route.useSearch();
   const navigate = Route.useNavigate();
-  const [price, setPrice] = useState<[number, number]>([0, 160000]);
+  const [price, setPrice] = useState<[number, number]>([0, maxCatalogPrice]);
   const [brands, setBrands] = useState<string[]>([]);
   const [vendorSel, setVendorSel] = useState<string[]>([]);
   const [minRating, setMinRating] = useState(0);
@@ -59,6 +69,14 @@ function Shop() {
   const compare = useStore((s) => s.compare);
   const [showCompare, setShowCompare] = useState(false);
   const category = categories.find((c) => c.id === cat);
+
+  useEffect(() => {
+    setSort(sortParam ?? "featured");
+  }, [sortParam]);
+
+  useEffect(() => {
+    setCount(PAGE);
+  }, [cat, q, brands, vendorSel, minRating, inStock, price, sort]);
 
   useEffect(() => {
     setLoading(true);
@@ -358,7 +376,7 @@ function Shop() {
               {compare.map((id) => (
                 <img
                   key={id}
-                  src={getProduct(id)?.image}
+                  src={products.find((x) => x.id === id)?.image}
                   alt=""
                   className="h-10 w-10 rounded-full bg-pearl object-contain"
                 />
@@ -408,7 +426,7 @@ function Shop() {
                 style={{ gridTemplateColumns: `repeat(${compare.length}, minmax(180px, 1fr))` }}
               >
                 {compare.map((id) => {
-                  const p = getProduct(id);
+                  const p = products.find((x) => x.id === id);
                   if (!p) return null;
                   return (
                     <div key={id} className="space-y-2 text-sm">

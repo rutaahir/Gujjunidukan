@@ -3,7 +3,8 @@ import { AnimatePresence, motion } from "framer-motion";
 import { BadgeCheck, Minus, Plus, Tag, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
-import { getProduct, getVendor, inr } from "@/lib/data";
+import { inr } from "@/lib/data";
+import { validateCouponFn } from "@/lib/api";
 import { COUPONS, cartTotals } from "@/lib/pricing";
 import { useStore } from "@/lib/store";
 import { useCartGroups } from "@/lib/use-cart";
@@ -26,24 +27,38 @@ export const Route = createFileRoute("/cart")({
 });
 
 function Cart() {
-  const { cart, groups, subtotal } = useCartGroups();
+  const { cart, groups, subtotal, findProduct } = useCartGroups();
+  const catalogVendors = useStore((s) => s.catalogVendors);
+  const findVendor = (id: string) => catalogVendors.find((v) => v.id === id);
   const saved = useStore((s) => s.saved);
   const coupon = useStore((s) => s.coupon);
   const [code, setCode] = useState("");
   const { setQty, remove, saveForLater, moveToCart, setCoupon } = useStore.getState();
   const t = cartTotals(subtotal, coupon);
-  const apply = () => {
-    const c = COUPONS[code.trim().toUpperCase()];
-    if (!c) {
-      toast.error("Invalid coupon", { description: "Try NEXORA10 or LUXE20" });
-      return;
+  const apply = async () => {
+    const clean = code.trim().toUpperCase();
+    if (!clean) return;
+    try {
+      const res = await validateCouponFn({ data: { code: clean, subtotal } });
+      if (!res.valid) {
+        toast.error(res.label || "Invalid coupon", { description: "Try NEXORA10 or LUXE20" });
+        return;
+      }
+      setCoupon(res.code);
+      toast.success("Coupon applied", { description: res.label });
+    } catch {
+      const c = COUPONS[clean];
+      if (!c) {
+        toast.error("Invalid coupon", { description: "Try NEXORA10 or LUXE20" });
+        return;
+      }
+      if (subtotal < c.min) {
+        toast.error(`Needs a subtotal of ${inr(c.min)}`);
+        return;
+      }
+      setCoupon(clean);
+      toast.success("Coupon applied", { description: c.label });
     }
-    if (subtotal < c.min) {
-      toast.error(`Needs a subtotal of ${inr(c.min)}`);
-      return;
-    }
-    setCoupon(code.trim().toUpperCase());
-    toast.success("Coupon applied", { description: c.label });
   };
 
   return (
@@ -65,7 +80,7 @@ function Cart() {
         <div className="mt-10 grid gap-10 lg:grid-cols-[1fr_400px]">
           <div className="space-y-6">
             {Object.entries(groups).map(([vid, items]) => {
-              const v = getVendor(vid);
+              const v = findVendor(vid);
               return (
                 <div key={vid} className="overflow-hidden rounded-3xl border border-border bg-card">
                   <div className="flex items-center gap-2 border-b border-border bg-muted/50 px-6 py-3 text-sm font-semibold">
@@ -77,12 +92,12 @@ function Cart() {
                   </div>
                   <AnimatePresence>
                     {items.map((c) => {
-                      const p = getProduct(c.id);
+                      const p = findProduct(c.id);
                       if (!p) return null;
                       return (
                         <motion.div
                           layout
-                          key={c.id}
+                          key={`${c.id}::${c.variant ?? ""}`}
                           exit={{ opacity: 0, x: -50 }}
                           className="flex gap-5 border-b border-border p-6 last:border-0"
                         >
@@ -107,7 +122,7 @@ function Cart() {
                             <div className="mt-3 flex flex-wrap items-center gap-4">
                               <div className="flex items-center rounded-full border border-border">
                                 <button
-                                  onClick={() => setQty(c.id, c.qty - 1)}
+                                  onClick={() => setQty(c.id, c.qty - 1, c.variant, p.stock)}
                                   aria-label="Decrease"
                                   className="p-2"
                                 >
@@ -115,16 +130,17 @@ function Cart() {
                                 </button>
                                 <span className="w-7 text-center text-sm">{c.qty}</span>
                                 <button
-                                  onClick={() => setQty(c.id, c.qty + 1)}
+                                  onClick={() => setQty(c.id, c.qty + 1, c.variant, p.stock)}
+                                  disabled={c.qty >= Math.min(10, p.stock)}
                                   aria-label="Increase"
-                                  className="p-2"
+                                  className="p-2 disabled:opacity-40"
                                 >
                                   <Plus className="h-3.5 w-3.5" />
                                 </button>
                               </div>
                               <button
                                 onClick={() => {
-                                  saveForLater(c.id);
+                                  saveForLater(c.id, c.variant);
                                   toast("Saved for later");
                                 }}
                                 className="text-sm underline"
@@ -132,7 +148,7 @@ function Cart() {
                                 Save for later
                               </button>
                               <button
-                                onClick={() => remove(c.id)}
+                                onClick={() => remove(c.id, c.variant)}
                                 className="flex items-center gap-1 text-sm text-sale"
                               >
                                 <Trash2 className="h-4 w-4" /> Remove
@@ -157,11 +173,11 @@ function Cart() {
                 <h2 className="mb-4 font-display text-2xl">Saved for later</h2>
                 <div className="grid gap-3 sm:grid-cols-2">
                   {saved.map((c) => {
-                    const p = getProduct(c.id);
+                    const p = findProduct(c.id);
                     if (!p) return null;
                     return (
                       <div
-                        key={c.id}
+                        key={`${c.id}::${c.variant ?? ""}`}
                         className="flex items-center gap-3 rounded-2xl border border-border bg-card p-3"
                       >
                         <img
@@ -174,10 +190,11 @@ function Cart() {
                           <p className="text-sm">{inr(p.price)}</p>
                         </div>
                         <button
-                          onClick={() => moveToCart(c.id)}
-                          className="rounded-full bg-navy px-4 py-2 text-xs text-pearl"
+                          onClick={() => moveToCart(c.id, c.variant)}
+                          disabled={p.stock <= 0}
+                          className="rounded-full bg-navy px-4 py-2 text-xs text-pearl disabled:opacity-40"
                         >
-                          Move to bag
+                          {p.stock <= 0 ? "Out of stock" : "Move to bag"}
                         </button>
                       </div>
                     );
@@ -229,7 +246,13 @@ function Summary({
           </button>
         </div>
       ) : (
-        <div className="flex gap-2">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void apply();
+          }}
+          className="flex gap-2"
+        >
           <input
             value={code}
             onChange={(e) => setCode(e.target.value)}
@@ -237,12 +260,12 @@ function Summary({
             className="flex-1 rounded-full border border-pearl/20 bg-pearl/5 px-4 py-2.5 text-sm outline-none placeholder:text-pearl/40"
           />
           <button
-            onClick={apply}
+            type="submit"
             className="rounded-full bg-pearl px-5 text-sm font-semibold text-navy"
           >
             Apply
           </button>
-        </div>
+        </form>
       )}
       <p className="text-xs text-pearl/50">Try NEXORA10 or LUXE20</p>
       <div className="space-y-2 border-t border-pearl/10 pt-4 text-sm">

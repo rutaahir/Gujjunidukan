@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { getProduct, inr } from "@/lib/data";
+import { inr } from "@/lib/data";
 import { useStore } from "@/lib/store";
 import { ProductCard } from "@/components/shop/ProductCard";
 import { Switch } from "@/components/ui/switch";
@@ -26,6 +26,8 @@ import {
   addUserAddressFn,
   deleteUserAddressFn,
   updateUserProfileFn,
+  getUserOrdersFn,
+  cancelOrderFn,
 } from "@/lib/api";
 import type { AddressRecord } from "@/lib/auth.server";
 
@@ -66,7 +68,11 @@ const statuses = ["Processing", "Shipped", "Out for delivery", "Delivered"] as c
 function Account() {
   const { tab = "profile" } = Route.useSearch();
   const navigate = Route.useNavigate();
-  const orders = useStore((s) => s.orders);
+  const localOrders = useStore((s) => s.orders);
+  const [dbOrders, setDbOrders] = useState<typeof localOrders>([]);
+  const orders = dbOrders.length > 0 ? dbOrders : localOrders;
+  const catalogProducts = useStore((s) => s.catalogProducts);
+  const findProduct = (id: string) => catalogProducts.find((p) => p.id === id);
   const wishlist = useStore((s) => s.wishlist);
   const recent = useStore((s) => s.recent);
   const user = useStore((s) => s.user);
@@ -104,6 +110,30 @@ function Account() {
         phone: user.phone || "",
       });
       fetchAddresses(user.id);
+      getUserOrdersFn({ data: user.id })
+        .then((list) => {
+          if (Array.isArray(list) && list.length > 0) {
+            setDbOrders(
+              list.map((o) => ({
+                id: o.id,
+                date: o.date,
+                items: o.items.map((it) => ({
+                  id: it.id,
+                  qty: it.qty,
+                  ...(it.variant ? { variant: it.variant } : {}),
+                })),
+                total: o.total,
+                status: o.status === "Cancelled" ? "Processing" : o.status,
+                address: o.address,
+              })),
+            );
+          }
+        })
+        .catch(() => {});
+    } else {
+      setProfile({ name: "", email: "", phone: "" });
+      setAddresses([]);
+      setDbOrders([]);
     }
   }, [user]);
 
@@ -214,6 +244,25 @@ function Account() {
     } catch {
       toast.error("Error removing address");
     }
+  }
+
+  if (!user) {
+    return (
+      <div className="mx-auto grid min-h-[70vh] max-w-lg place-items-center px-4 pt-36 text-center">
+        <div className="w-full rounded-[2rem] border border-border bg-card p-10 shadow-luxe">
+          <h1 className="font-display text-3xl">Sign in to your account</h1>
+          <p className="mt-2 text-sm text-muted-foreground">
+            View your orders, saved addresses, wishlist, and loyalty points.
+          </p>
+          <button
+            onClick={() => setAuthModalOpen(true)}
+            className="mt-6 rounded-full bg-gold-gradient px-8 py-3 text-sm font-bold text-navy shadow-gold"
+          >
+            Sign In / Register
+          </button>
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -340,14 +389,34 @@ function Account() {
                               {o.date} · {o.address}
                             </p>
                           </div>
-                          <p className="font-bold text-foreground">{inr(o.total)}</p>
+                          <div className="flex items-center gap-3">
+                            <p className="font-bold text-foreground">{inr(o.total)}</p>
+                            {o.status === "Processing" && user && (
+                              <button
+                                onClick={async () => {
+                                  const res = await cancelOrderFn({
+                                    data: { orderId: o.id, userId: user.id },
+                                  });
+                                  if (res.success) {
+                                    toast.success(`Order ${o.id} cancelled and stock restored`);
+                                    setDbOrders((prev) => prev.filter((x) => x.id !== o.id));
+                                  } else {
+                                    toast.error(res.error || "Could not cancel order in MySQL");
+                                  }
+                                }}
+                                className="rounded-full border border-sale/40 px-3 py-1 text-xs font-semibold text-sale hover:bg-sale/10"
+                              >
+                                Cancel
+                              </button>
+                            )}
+                          </div>
                         </div>
                         <div className="mt-4 flex gap-3">
-                          {o.items.map((i) => {
-                            const p = getProduct(i.id);
+                          {o.items.map((i, idx) => {
+                            const p = findProduct(i.id);
                             return p ? (
                               <img
-                                key={i.id}
+                                key={`${i.id}::${i.variant ?? idx}`}
                                 src={p.image}
                                 alt={p.name}
                                 className="h-14 w-14 rounded-xl bg-muted object-contain"
@@ -390,7 +459,7 @@ function Account() {
               (wishlist.length ? (
                 <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
                   {wishlist.map((id, i) => {
-                    const p = getProduct(id);
+                    const p = findProduct(id);
                     return p ? <ProductCard key={id} product={p} index={i} /> : null;
                   })}
                 </div>
@@ -572,7 +641,7 @@ function Account() {
                   ["maison-tote", 5, "Absolutely gorgeous leather. Verified purchase from Aurora Luxe."],
                   ["glow-rouge", 4, "Lovely shade, lasts all day. Highly recommended."],
                 ].map(([id, r, t]) => {
-                  const p = getProduct(id as string);
+                  const p = findProduct(id as string);
                   return (
                     <div
                       key={id as string}
@@ -619,7 +688,7 @@ function Account() {
               (recent.length ? (
                 <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
                   {recent.map((id, i) => {
-                    const p = getProduct(id);
+                    const p = findProduct(id);
                     return p ? <ProductCard key={id} product={p} index={i} /> : null;
                   })}
                 </div>

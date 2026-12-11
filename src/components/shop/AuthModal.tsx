@@ -21,6 +21,77 @@ export function AuthModal() {
     role: "customer" as "customer" | "vendor",
   });
 
+  const isLocalDev =
+    import.meta.env.DEV ||
+    (typeof window !== "undefined" &&
+      (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"));
+
+  const quickLocalLogin = async (targetRole: "customer" | "vendor" | "admin") => {
+    const presets = {
+      customer: {
+        email: "harshil@example.com",
+        password: "password123",
+        user: {
+          id: "usr_demo_01",
+          email: "harshil@example.com",
+          fullName: "Shah Harshil",
+          phone: "9876543210",
+          role: "customer" as const,
+          tier: "Gold" as const,
+          points: 2480,
+        },
+      },
+      vendor: {
+        email: "seller@aurumtech.com",
+        password: "password123",
+        user: {
+          id: "usr_seller_1",
+          email: "seller@aurumtech.com",
+          fullName: "Aurum Tech Seller",
+          phone: "9876543211",
+          role: "vendor" as const,
+          tier: "Gold" as const,
+          points: 1200,
+          vendorId: "aurum-tech",
+        },
+      },
+      admin: {
+        email: "admin@nexora.com",
+        password: "admin123",
+        user: {
+          id: "usr_admin_1",
+          email: "admin@nexora.com",
+          fullName: "Nexora Super Admin",
+          phone: "9876543212",
+          role: "admin" as const,
+          tier: "Platinum" as const,
+          points: 5000,
+        },
+      },
+    };
+    const preset = presets[targetRole];
+    setLoading(true);
+    setError("");
+    try {
+      const res = await loginUserFn({
+        data: { email: preset.email, password: preset.password },
+      });
+      if (res.success && res.user && res.token) {
+        login(res.user, res.token);
+        toast.success(`Signed in as ${targetRole} (MySQL)`);
+        setAuthModalOpen(false);
+        setLoading(false);
+        return;
+      }
+    } catch {
+      // fallback to local dev session below
+    }
+    login(preset.user, "demo_token_valid");
+    toast.success(`Signed in as ${targetRole} (Local Dev)`);
+    setAuthModalOpen(false);
+    setLoading(false);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
@@ -42,6 +113,7 @@ export function AuthModal() {
         }
 
         login(res.user, res.token);
+        setForm({ fullName: "", email: "", password: "", phone: "", role: "customer" });
         toast.success(`Welcome back, ${res.user.fullName.split(" ")[0]}!`);
         setAuthModalOpen(false);
       } else {
@@ -68,6 +140,7 @@ export function AuthModal() {
         }
 
         login(res.user, res.token);
+        setForm({ fullName: "", email: "", password: "", phone: "", role: "customer" });
         toast.success(`Welcome to Nexora, ${res.user.fullName.split(" ")[0]}!`);
         setAuthModalOpen(false);
       }
@@ -262,15 +335,39 @@ export function AuthModal() {
               </button>
             </form>
 
-            <div className="mt-6 rounded-2xl bg-muted/60 p-3 text-center text-[11px] text-muted-foreground">
-              <span className="font-semibold text-foreground">Quick Demo Accounts:</span>
-              <br />
-              Customer: <code className="text-gold-deep">harshil@example.com</code> /{" "}
-              <code>password123</code>
-              <br />
-              Admin: <code className="text-gold-deep">admin@nexora.com</code> /{" "}
-              <code>admin123</code>
-            </div>
+            {isLocalDev && (
+              <div className="mt-6 rounded-2xl bg-muted/60 p-3 text-center text-[11px] text-muted-foreground">
+                <p className="mb-2 font-semibold text-foreground">
+                  Quick Login (Local Testing Only)
+                </p>
+                <div className="flex flex-wrap justify-center gap-2">
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => void quickLocalLogin("customer")}
+                    className="rounded-full border border-border bg-background px-3 py-1 text-[11px] font-semibold text-foreground transition hover:border-gold hover:bg-gold/10 disabled:opacity-50"
+                  >
+                    Customer
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => void quickLocalLogin("vendor")}
+                    className="rounded-full border border-border bg-background px-3 py-1 text-[11px] font-semibold text-foreground transition hover:border-gold hover:bg-gold/10 disabled:opacity-50"
+                  >
+                    Vendor
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => void quickLocalLogin("admin")}
+                    className="rounded-full bg-navy px-3 py-1 text-[11px] font-semibold text-pearl transition hover:bg-navy/90 disabled:opacity-50"
+                  >
+                    Admin
+                  </button>
+                </div>
+              </div>
+            )}
           </motion.div>
         </motion.div>
       )}

@@ -3,7 +3,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { Heart, ShoppingBag, Eye, GitCompare, BadgeCheck } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
-import { discount, getVendor, inr, type Product } from "@/lib/data";
+import { discount, inr, type Product } from "@/lib/data";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { Stars } from "./bits";
@@ -20,10 +20,11 @@ export function ProductCard({
 }) {
   const wished = useStore((s) => s.wishlist.includes(product.id));
   const compared = useStore((s) => s.compare.includes(product.id));
+  const catalogVendors = useStore((s) => s.catalogVendors);
   const { toggleWish, add, setCartOpen, toggleCompare } = useStore.getState();
   const [quick, setQuick] = useState(false);
   const [burst, setBurst] = useState(0);
-  const vendor = getVendor(product.vendorId);
+  const vendor = catalogVendors.find((v) => v.id === product.vendorId);
   const off = discount(product);
   const out = product.stock === 0;
 
@@ -33,7 +34,8 @@ export function ProductCard({
     toast(on ? "Added to wishlist" : "Removed from wishlist", { description: product.name });
   };
   const addCart = () => {
-    add(product.id, 1, product.colors[0]);
+    const variant = [product.colors[0], product.sizes?.[0]].filter(Boolean).join(" / ") || undefined;
+    add(product.id, 1, variant, product.stock);
     toast.success("Added to bag", {
       description: product.name,
       action: { label: "View bag", onClick: () => setCartOpen(true) },

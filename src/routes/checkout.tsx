@@ -1,14 +1,14 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "framer-motion";
 import { Check, CreditCard, Landmark, Loader2, Smartphone, Wallet, Download, FileText } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { getProduct, getVendor, inr } from "@/lib/data";
+import { inr } from "@/lib/data";
 import { cartTotals } from "@/lib/pricing";
 import { useStore } from "@/lib/store";
 import { useCartGroups } from "@/lib/use-cart";
 import { cn } from "@/lib/utils";
-import { submitOrderFn } from "@/lib/api";
+import { getUserAddressesFn, submitOrderFn } from "@/lib/api";
 
 export const Route = createFileRoute("/checkout")({
   head: () => ({
@@ -26,8 +26,20 @@ export const Route = createFileRoute("/checkout")({
 
 const steps = ["Address", "Delivery", "Payment"];
 
+type CompletedOrderSnapshot = {
+  id: string;
+  date: string;
+  items: { id: string; name: string; qty: number; variant?: string; price: number }[];
+  subtotal: number;
+  discount: number;
+  shipping: number;
+  total: number;
+};
+
 function Checkout() {
-  const { cart, groups, subtotal } = useCartGroups();
+  const { cart, groups, subtotal, findProduct } = useCartGroups();
+  const catalogVendors = useStore((s) => s.catalogVendors);
+  const findVendor = (id: string) => catalogVendors.find((v) => v.id === id);
   const coupon = useStore((s) => s.coupon);
   const user = useStore((s) => s.user);
   const [step, setStep] = useState(0);
@@ -41,35 +53,67 @@ function Checkout() {
   const [method, setMethod] = useState<"standard" | "express">("standard");
   const [pay, setPay] = useState<"card" | "upi" | "netbanking" | "cod">("card");
   const [placing, setPlacing] = useState(false);
-  const [done, setDone] = useState<string | null>(null);
+  const [completed, setCompleted] = useState<CompletedOrderSnapshot | null>(null);
   const t = cartTotals(subtotal, coupon, method);
+
+  useEffect(() => {
+    if (!user?.id) return;
+    getUserAddressesFn({ data: user.id })
+      .then((list) => {
+        const def = list.find((a) => a.isDefault) || list[0];
+        if (def) {
+          setAddr({
+            name: def.recipientName,
+            phone: def.phone.replace(/\D/g, "").slice(-10),
+            line: def.streetAddress,
+            city: def.city,
+            pin: def.postalCode,
+          });
+        }
+      })
+      .catch(() => {});
+  }, [user?.id]);
 
   const next = () => {
     if (
       step === 0 &&
-      (!addr.name || !/^\d{10}$/.test(addr.phone) || !addr.line || !/^\d{6}$/.test(addr.pin))
+      (!addr.name.trim() ||
+        !/^\d{10}$/.test(addr.phone) ||
+        !addr.line.trim() ||
+        !addr.city.trim() ||
+        !/^\d{6}$/.test(addr.pin))
     ) {
-      toast.error("Please complete the address with a 10-digit phone and 6-digit PIN");
+      toast.error("Please complete the address with city, 10-digit phone and 6-digit PIN");
       return;
     }
     setStep((s) => s + 1);
   };
-  const place = () => {
+  const place = async () => {
+    if (cart.length === 0) return;
     setPlacing(true);
-    setTimeout(() => {
-      const id = "NX-" + Math.floor(10000 + Math.random() * 89999);
-      const address = `${addr.line}, ${addr.city}`;
-      useStore.getState().placeOrder({
-        id,
-        date: new Date().toISOString().slice(0, 10),
-        items: cart,
-        total: t.total,
-        status: "Processing",
-        address,
-      });
+    const id = "NX-" + Math.floor(10000 + Math.random() * 89999);
+    const address = `${addr.line}, ${addr.city}`;
+    const snapshot: CompletedOrderSnapshot = {
+      id,
+      date: new Date().toISOString().slice(0, 10),
+      items: cart.map((c) => {
+        const p = findProduct(c.id);
+        return {
+          id: c.id,
+          name: p?.name ?? c.id,
+          qty: c.qty,
+          ...(c.variant ? { variant: c.variant } : {}),
+          price: p?.price ?? 0,
+        };
+      }),
+      subtotal: t.subtotal,
+      discount: t.discount,
+      shipping: t.shipping,
+      total: t.total,
+    };
 
-      // Synchronize placed order into MySQL orders table
-      void submitOrderFn({
+    try {
+      const ok = await submitOrderFn({
         data: {
           id,
           ...(user?.id ? { userId: user.id } : {}),
@@ -84,16 +128,27 @@ function Checkout() {
           address,
           items: cart,
         },
-      }).catch((err) => {
-        console.warn("[MySQL] Async order sync skipped:", err);
       });
+      if (!ok) {
+        toast.info("Order saved locally (database offline or guest mode).");
+      }
+    } catch {
+      toast.info("Order saved locally (database offline).");
+    }
 
-      setPlacing(false);
-      setDone(id);
-    }, 1600);
+    useStore.getState().placeOrder({
+      id,
+      date: snapshot.date,
+      items: cart,
+      total: t.total,
+      status: "Processing",
+      address,
+    });
+    setPlacing(false);
+    setCompleted(snapshot);
   };
 
-  if (done)
+  if (completed)
     return (
       <div className="grid min-h-screen place-items-center px-4 pt-32">
         <motion.div
@@ -111,8 +166,8 @@ function Checkout() {
           </motion.div>
           <h1 className="mt-6 font-display text-4xl">Order confirmed</h1>
           <p className="mt-2 text-muted-foreground">
-            Order <b className="text-foreground">{done}</b> is being prepared. This was a demo
-            payment — no money was charged.
+            Order <b className="text-foreground">{completed.id}</b> is being prepared. This was a
+            demo payment — no money was charged.
           </p>
           <div className="mt-8 flex flex-wrap justify-center gap-3">
             <button
@@ -122,32 +177,37 @@ function Checkout() {
             NEXORA MARKETPLACE
         TAX INVOICE & ORDER SUMMARY
 =========================================
-Order ID:       ${done}
-Date:           ${new Date().toISOString().slice(0, 10)}
+Order ID:       ${completed.id}
+Date:           ${completed.date}
 Customer:       ${addr.name}
 Phone:          ${addr.phone}
 Address:        ${addr.line}, ${addr.city} - ${addr.pin}
-Payment Method: ${pay.toUpperCase()} (VERIFIED)
+Payment Method: ${pay.toUpperCase()} (DEMO)
 Payment Status: COMPLETED / PAID
 
 -----------------------------------------
 ITEMS PURCHASED:
-${cart.map((c, i) => `${i + 1}. Item SKU: ${c.id} | Qty: ${c.qty}`).join("\n")}
+${completed.items
+  .map(
+    (item, i) =>
+      `${i + 1}. ${item.name}${item.variant ? ` (${item.variant})` : ""} | Qty: ${item.qty} | ${inr(item.price * item.qty)}`,
+  )
+  .join("\n")}
 -----------------------------------------
-Subtotal:       ${inr(t.subtotal)}
-Discount:      -${inr(t.discount)}
-Delivery:       ${t.shipping ? inr(t.shipping) : "Free"}
-TOTAL AMOUNT:   ${inr(t.total)}
+Subtotal:       ${inr(completed.subtotal)}
+Discount:      -${inr(completed.discount)}
+Delivery:       ${completed.shipping ? inr(completed.shipping) : "Free"}
+TOTAL AMOUNT:   ${inr(completed.total)}
 =========================================
 Thank you for shopping on Nexora!
-Questions? Contact support@nexora.com
+Questions? Contact support@nexora.shop
 =========================================
 `;
                 const blob = new Blob([invoiceContent], { type: "text/plain" });
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement("a");
                 a.href = url;
-                a.download = `Invoice-${done}.txt`;
+                a.download = `Invoice-${completed.id}.txt`;
                 a.click();
                 URL.revokeObjectURL(url);
                 toast.success("Tax Invoice downloaded!");
@@ -268,9 +328,9 @@ Questions? Contact support@nexora.com
                     </p>
                     {Object.entries(groups).map(([v, items]) => (
                       <div key={v} className="rounded-2xl bg-muted p-4 text-sm">
-                        <p className="font-semibold">{getVendor(v)?.name}</p>
+                        <p className="font-semibold">{findVendor(v)?.name}</p>
                         <p className="text-muted-foreground">
-                          {items.map((i) => getProduct(i.id)?.name).join(", ")}
+                          {items.map((i) => findProduct(i.id)?.name).join(", ")}
                         </p>
                       </div>
                     ))}
@@ -356,10 +416,10 @@ Questions? Contact support@nexora.com
         <aside className="h-fit space-y-3 rounded-3xl bg-card p-6 shadow-luxe ring-1 ring-border">
           <h2 className="font-display text-xl">Order summary</h2>
           {cart.map((c) => {
-            const p = getProduct(c.id);
+            const p = findProduct(c.id);
             if (!p) return null;
             return (
-              <div key={c.id} className="flex items-center gap-3 text-sm">
+              <div key={`${c.id}::${c.variant ?? ""}`} className="flex items-center gap-3 text-sm">
                 <img
                   src={p.image}
                   alt=""

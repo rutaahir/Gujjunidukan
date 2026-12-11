@@ -3,14 +3,28 @@ import { motion, useScroll, useTransform } from "framer-motion";
 import { BadgeCheck, Crown, MapPin, Star, Users } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
-import { getVendor, products } from "@/lib/data";
+import { getVendor, products as seedProducts } from "@/lib/data";
+import { fetchProductsFn, fetchVendorsFn } from "@/lib/api";
 import { ProductCard } from "@/components/shop/ProductCard";
 
 export const Route = createFileRoute("/vendor/$id")({
-  loader: ({ params }) => {
-    const v = getVendor(params.id);
-    if (!v) throw notFound();
-    return { name: v.name, tagline: v.tagline };
+  loader: async ({ params }) => {
+    try {
+      const [dbVendors, dbProducts] = await Promise.all([fetchVendorsFn(), fetchProductsFn()]);
+      const v = dbVendors.find((x) => x.id === params.id) ?? getVendor(params.id);
+      if (!v) throw notFound();
+      const list = (dbProducts.length ? dbProducts : seedProducts).filter((p) => p.vendorId === v.id);
+      return { vendor: v, products: list, name: v.name, tagline: v.tagline };
+    } catch {
+      const v = getVendor(params.id);
+      if (!v) throw notFound();
+      return {
+        vendor: v,
+        products: seedProducts.filter((p) => p.vendorId === v.id),
+        name: v.name,
+        tagline: v.tagline,
+      };
+    }
   },
   head: ({ loaderData }) => ({
     meta: loaderData
@@ -31,9 +45,7 @@ export const Route = createFileRoute("/vendor/$id")({
 });
 
 function VendorStore() {
-  const { id } = Route.useParams();
-  const v = getVendor(id)!;
-  const list = products.filter((p) => p.vendorId === v.id);
+  const { vendor: v, products: list } = Route.useLoaderData();
   const [following, setFollowing] = useState(false);
   const { scrollY } = useScroll();
   const y = useTransform(scrollY, [0, 600], [0, 200]);

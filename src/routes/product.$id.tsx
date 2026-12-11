@@ -24,7 +24,7 @@ import type { ProductReviewRecord } from "@/lib/marketplace.server";
 export const Route = createFileRoute("/product/$id")({
   loader: async ({ params }) => {
     const dbProduct = await fetchProductByIdFn({ data: params.id });
-    const p = dbProduct ?? getProduct(params.id);
+    const p = dbProduct ?? useStore.getState().getProductById(params.id) ?? getProduct(params.id);
     if (!p) throw notFound();
     return { product: p, name: p.name, description: p.description };
   },
@@ -286,9 +286,10 @@ function ProductPage() {
               </button>
               <span className="w-8 text-center font-semibold">{qty}</span>
               <button
-                onClick={() => setQty((q) => Math.min(10, q + 1))}
+                onClick={() => setQty((q) => Math.min(Math.min(10, Math.max(1, p.stock)), q + 1))}
+                disabled={out || qty >= Math.min(10, p.stock)}
                 aria-label="Increase"
-                className="p-3.5"
+                className="p-3.5 disabled:opacity-40"
               >
                 <Plus className="h-4 w-4" />
               </button>
@@ -296,7 +297,7 @@ function ProductPage() {
             <button
               disabled={out}
               onClick={() => {
-                useStore.getState().add(p.id, qty, variant);
+                useStore.getState().add(p.id, qty, variant, p.stock);
                 toast.success("Added to bag", { description: `${p.name} · ${variant}` });
               }}
               className="flex-1 rounded-full bg-navy py-4 font-semibold text-pearl transition hover:bg-navy-soft disabled:opacity-50"
@@ -306,7 +307,7 @@ function ProductPage() {
             <button
               disabled={out}
               onClick={() => {
-                useStore.getState().add(p.id, qty, variant);
+                useStore.getState().add(p.id, qty, variant, p.stock);
                 navigate({ to: "/checkout" });
               }}
               className="shimmer flex-1 rounded-full bg-gold-gradient py-4 font-semibold text-gold-foreground shadow-gold disabled:opacity-50"
@@ -576,7 +577,7 @@ function ProductPage() {
                     <p className="font-display text-6xl">{p.rating}</p>
                     <Stars value={p.rating} />
                     <p className="mt-1 text-sm text-muted-foreground">
-                      {(p.reviews + reviews.length).toLocaleString()} ratings
+                      {(reviews.length > 0 ? Math.max(p.reviews, reviews.length) : p.reviews).toLocaleString()} ratings
                     </p>
                     {[5, 4, 3, 2, 1].map((s, i) => (
                       <div key={s} className="mt-2 flex items-center gap-2 text-xs">

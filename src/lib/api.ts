@@ -1,4 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
+import { z } from "zod";
 import {
   getDbProducts,
   getDbProductById,
@@ -17,8 +18,18 @@ import {
   updateVendorCommission,
   getProductReviews,
   submitProductReview,
+  getUserOrders,
+  validateCouponInDb,
+  cancelOrderInDb,
+  toggleWishlistInDb,
+  getUserWishlist,
+  updateVendorProfileInDb,
+  toggleCouponInDb,
+  updateVendorStatusInDb,
+  updateAdminOrderStatusInDb,
 } from "./marketplace.server";
 import type { CategoryId } from "./data";
+import { COUPONS } from "./pricing";
 import {
   registerUser,
   loginUser,
@@ -43,51 +54,71 @@ export const fetchVendorsFn = createServerFn({ method: "GET" }).handler(async ()
   return await getDbVendors();
 });
 
+const submitOrderSchema = z.object({
+  id: z.string().min(3).max(50),
+  userId: z.string().min(1).max(36).optional(),
+  subtotal: z.number().nonnegative().optional(),
+  discount: z.number().nonnegative().optional(),
+  shippingFee: z.number().nonnegative().optional(),
+  total: z.number().nonnegative(),
+  couponCode: z.string().max(50).optional(),
+  status: z.string().min(1).max(32),
+  shippingMethod: z.enum(["standard", "express"]).optional(),
+  paymentMethod: z.enum(["card", "upi", "netbanking", "cod"]).optional(),
+  address: z.string().min(3).max(500),
+  items: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(50),
+        qty: z.number().int().min(1).max(20),
+        variant: z.string().max(100).optional(),
+      }),
+    )
+    .min(1),
+});
+
 export const submitOrderFn = createServerFn({ method: "POST" })
-  .validator(
-    (order: {
-      id: string;
-      userId?: string;
-      subtotal?: number;
-      discount?: number;
-      shippingFee?: number;
-      total: number;
-      couponCode?: string;
-      status: string;
-      shippingMethod?: "standard" | "express";
-      paymentMethod?: "card" | "upi" | "netbanking" | "cod";
-      address: string;
-      items: { id: string; qty: number; variant?: string }[];
-    }) => order,
-  )
+  .validator((order: z.infer<typeof submitOrderSchema>) => submitOrderSchema.parse(order))
   .handler(async ({ data: order }) => {
     return await saveOrderToDb(order);
   });
 
+const sellerAppSchema = z.object({
+  storeName: z.string().trim().min(2).max(150),
+  ownerName: z.string().trim().min(2).max(150),
+  email: z.string().trim().email().max(255),
+  category: z.string().trim().min(2).max(100),
+});
+
 export const submitSellerAppFn = createServerFn({ method: "POST" })
-  .validator((app: { storeName: string; ownerName: string; email: string; category: string }) => app)
+  .validator((app: z.infer<typeof sellerAppSchema>) => sellerAppSchema.parse(app))
   .handler(async ({ data: app }) => {
     return await saveSellerAppToDb(app);
   });
 
 // --- AUTHENTICATION & USER SERVER FUNCTIONS ---
 
+const registerSchema = z.object({
+  email: z.string().trim().email().max(255),
+  password: z.string().min(6).max(128),
+  fullName: z.string().trim().min(2).max(150),
+  phone: z.string().trim().max(20).optional(),
+  role: z.enum(["customer", "vendor"]).optional(),
+});
+
 export const registerUserFn = createServerFn({ method: "POST" })
-  .validator(
-    (data: {
-      email: string;
-      password: string;
-      fullName: string;
-      phone?: string;
-      role?: "customer" | "vendor";
-    }) => data,
-  )
+  .validator((data: z.infer<typeof registerSchema>) => registerSchema.parse(data))
   .handler(async ({ data }) => {
     return await registerUser(data);
   });
 
+const loginSchema = z.object({
+  email: z.string().trim().email().max(255),
+  password: z.string().min(1).max(128),
+});
+
 export const loginUserFn = createServerFn({ method: "POST" })
-  .validator((data: { email: string; password: string }) => data)
+  .validator((data: z.infer<typeof loginSchema>) => loginSchema.parse(data))
   .handler(async ({ data }) => {
     return await loginUser(data);
   });
@@ -149,7 +180,9 @@ export const getVendorDashboardDataFn = createServerFn({ method: "GET" })
   });
 
 export const updateVendorStockFn = createServerFn({ method: "POST" })
-  .validator((data: { productId: string; newStock: number }) => data)
+  .validator((data: { productId: string; newStock: number }) =>
+    z.object({ productId: z.string().min(1), newStock: z.number().int().min(0).max(100000) }).parse(data),
+  )
   .handler(async ({ data }) => {
     return await updateVendorProductStock(data.productId, data.newStock);
   });
@@ -171,21 +204,34 @@ export const updateVendorOrderStatusFn = createServerFn({ method: "POST" })
     return await updateVendorOrderItemStatus(data.itemId, data.status);
   });
 
+const createProductSchema = z.object({
+  vendorId: z.string().min(1).max(50),
+  name: z.string().trim().min(2).max(255),
+  description: z.string().trim().max(4000).default(""),
+  category: z.enum([
+    "fashion",
+    "electronics",
+    "home",
+    "beauty",
+    "mobiles",
+    "sports",
+    "toys",
+    "books",
+  ]),
+  price: z.number().positive(),
+  mrp: z.number().positive(),
+  stock: z.number().int().min(0).max(100000),
+  brand: z.string().trim().max(100).optional(),
+  image: z.string().trim().max(2000000).optional(),
+  colors: z.array(z.string().trim().min(1).max(50)).optional(),
+  sizes: z.array(z.string().trim().min(1).max(50)).optional(),
+  specs: z.record(z.string(), z.string()).optional(),
+  tag: z.string().trim().max(50).optional(),
+  status: z.enum(["Active", "Draft"]).optional(),
+});
+
 export const createVendorProductFn = createServerFn({ method: "POST" })
-  .validator(
-    (data: {
-      vendorId: string;
-      name: string;
-      description: string;
-      category: CategoryId;
-      price: number;
-      mrp: number;
-      stock: number;
-      brand?: string;
-      image?: string;
-      variants?: string[];
-    }) => data,
-  )
+  .validator((data: z.input<typeof createProductSchema>) => createProductSchema.parse(data))
   .handler(async ({ data }) => {
     return await createVendorProduct(data);
   });
@@ -217,7 +263,9 @@ export const releaseVendorPayoutFn = createServerFn({ method: "POST" })
   });
 
 export const updateVendorCommissionFn = createServerFn({ method: "POST" })
-  .validator((data: { vendorId: string; commissionRate: number }) => data)
+  .validator((data: { vendorId: string; commissionRate: number }) =>
+    z.object({ vendorId: z.string().min(1), commissionRate: z.number().min(0).max(50) }).parse(data),
+  )
   .handler(async ({ data }) => {
     return await updateVendorCommission(data.vendorId, data.commissionRate);
   });
@@ -232,16 +280,124 @@ export const getProductReviewsFn = createServerFn({ method: "GET" })
     return await getProductReviews(productId);
   });
 
+const reviewSchema = z.object({
+  productId: z.string().min(1).max(50),
+  userId: z.string().min(1).max(36),
+  rating: z.number().int().min(1).max(5),
+  title: z.string().trim().min(2).max(255),
+  body: z.string().trim().min(5).max(2000),
+});
+
 export const submitProductReviewFn = createServerFn({ method: "POST" })
-  .validator(
-    (data: {
-      productId: string;
-      userId: string;
-      rating: number;
-      title: string;
-      body: string;
-    }) => data,
-  )
+  .validator((data: z.infer<typeof reviewSchema>) => reviewSchema.parse(data))
   .handler(async ({ data }) => {
     return await submitProductReview(data);
+  });
+
+export const getUserOrdersFn = createServerFn({ method: "GET" })
+  .validator((userId: string) => z.string().min(1).parse(userId))
+  .handler(async ({ data: userId }) => {
+    return await getUserOrders(userId);
+  });
+
+export const validateCouponFn = createServerFn({ method: "POST" })
+  .validator((data: { code: string; subtotal: number }) =>
+    z.object({ code: z.string().trim().min(1).max(50), subtotal: z.number().nonnegative() }).parse(data),
+  )
+  .handler(async ({ data }) => {
+    const dbRes = await validateCouponInDb(data.code, data.subtotal);
+    if (dbRes !== null) return dbRes;
+    const clean = data.code.trim().toUpperCase();
+    const fallback = COUPONS[clean];
+    if (!fallback) {
+      return { valid: false, code: clean, pct: 0, min: 0, label: "Invalid coupon code" };
+    }
+    return {
+      valid: data.subtotal >= fallback.min,
+      code: clean,
+      pct: fallback.pct,
+      min: fallback.min,
+      label:
+        data.subtotal >= fallback.min
+          ? fallback.label
+          : `Minimum spend ₹${fallback.min.toLocaleString("en-IN")} required`,
+    };
+  });
+
+export const cancelOrderFn = createServerFn({ method: "POST" })
+  .validator((data: { orderId: string; userId: string }) =>
+    z.object({ orderId: z.string().min(1), userId: z.string().min(1) }).parse(data),
+  )
+  .handler(async ({ data }) => {
+    return await cancelOrderInDb(data.orderId, data.userId);
+  });
+
+export const toggleWishlistFn = createServerFn({ method: "POST" })
+  .validator((data: { userId: string; productId: string; add: boolean }) =>
+    z.object({ userId: z.string().min(1), productId: z.string().min(1), add: z.boolean() }).parse(data),
+  )
+  .handler(async ({ data }) => {
+    return await toggleWishlistInDb(data.userId, data.productId, data.add);
+  });
+
+export const getUserWishlistFn = createServerFn({ method: "GET" })
+  .validator((userId: string) => z.string().min(1).parse(userId))
+  .handler(async ({ data: userId }) => {
+    return await getUserWishlist(userId);
+  });
+
+export const updateVendorProfileFn = createServerFn({ method: "POST" })
+  .validator(
+    (data: { vendorId: string; name: string; tagline: string; story: string; city: string }) =>
+      z
+        .object({
+          vendorId: z.string().min(1),
+          name: z.string().trim().min(2).max(150),
+          tagline: z.string().trim().max(255),
+          story: z.string().trim().max(2000),
+          city: z.string().trim().min(2).max(100),
+        })
+        .parse(data),
+  )
+  .handler(async ({ data }) => {
+    const { vendorId, ...profile } = data;
+    return await updateVendorProfileInDb(vendorId, profile);
+  });
+
+export const toggleCouponFn = createServerFn({ method: "POST" })
+  .validator((data: { code: string; isActive: boolean }) =>
+    z.object({ code: z.string().min(1), isActive: z.boolean() }).parse(data),
+  )
+  .handler(async ({ data }) => {
+    return await toggleCouponInDb(data.code, data.isActive);
+  });
+
+export const updateVendorStatusFn = createServerFn({ method: "POST" })
+  .validator((data: { vendorId: string; status: "approved" | "pending" | "suspended" }) =>
+    z
+      .object({
+        vendorId: z.string().min(1),
+        status: z.enum(["approved", "pending", "suspended"]),
+      })
+      .parse(data),
+  )
+  .handler(async ({ data }) => {
+    return await updateVendorStatusInDb(data.vendorId, data.status);
+  });
+
+export const updateAdminOrderStatusFn = createServerFn({ method: "POST" })
+  .validator(
+    (data: {
+      orderId: string;
+      status: "Processing" | "Shipped" | "Out for delivery" | "Delivered" | "Cancelled";
+    }) =>
+      z
+        .object({
+          orderId: z.string().min(1),
+          status: z.enum(["Processing", "Shipped", "Out for delivery", "Delivered", "Cancelled"]),
+        })
+        .parse(data),
+  )
+  .handler(async ({ data }) => {
+    return await updateAdminOrderStatusInDb(data.orderId, data.status);
   });

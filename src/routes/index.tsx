@@ -15,10 +15,7 @@ import {
   Crown,
   Flame,
   LayoutGrid,
-  Play,
-  ShieldCheck,
   Sparkles,
-  X,
   Zap,
   CookingPot,
 } from "lucide-react";
@@ -80,7 +77,6 @@ function Hero() {
     rotX = useTransform(sy, (v) => 8 - v * 8);
   const { scrollY } = useScroll();
   const scrollBg = useTransform(scrollY, [0, 800], [0, 160]);
-  const [video, setVideo] = useState(false);
   const words = ["Dream", "Bigger"];
 
   return (
@@ -150,34 +146,6 @@ function Hero() {
       ))}
 
       <div className="relative mx-auto flex h-full max-w-[1440px] items-center px-4 pt-40 md:px-10 md:pt-28">
-        <motion.div
-          initial={{ opacity: 0, x: -30 }}
-          animate={{ opacity: 1, x: 0 }}
-          transition={{ delay: 0.8 }}
-          className="glass mr-14 hidden flex-col gap-7 rounded-3xl px-5 py-7 text-center shadow-luxe lg:flex"
-        >
-          {[
-            [Crown, "Premium", "Quality"],
-            [Zap, "Fast", "Delivery"],
-            [ShieldCheck, "Secure", "Payments"],
-          ].map(([I, a, b], i) => {
-            const Icon = I as typeof Crown;
-            return (
-              <motion.div
-                key={i}
-                whileHover={{ scale: 1.08 }}
-                className="flex flex-col items-center"
-              >
-                <Icon className="mb-1.5 h-7 w-7 fill-navy/90 text-navy" />
-                <span className="text-sm font-semibold leading-tight">
-                  {a as string}
-                  <br />
-                  {b as string}
-                </span>
-              </motion.div>
-            );
-          })}
-        </motion.div>
         <div className="max-w-xl">
           <h1 className="font-display text-6xl leading-[0.95] tracking-tight text-foreground md:text-[86px]">
             <span className="block overflow-hidden">
@@ -232,16 +200,6 @@ function Hero() {
             >
               Shop Now <ArrowRight className="h-4 w-4 transition group-hover:translate-x-1" />
             </Link>
-            <button
-              onClick={() => setVideo(true)}
-              className="group flex items-center gap-3 font-medium"
-            >
-              <span className="relative grid h-12 w-12 place-items-center rounded-full border-2 border-foreground">
-                <span className="absolute inset-0 animate-ping rounded-full border border-gold opacity-60" />
-                <Play className="h-4 w-4 fill-foreground" />
-              </span>
-              Watch Video
-            </button>
           </motion.div>
         </div>
       </div>
@@ -274,49 +232,6 @@ function Hero() {
           </div>
         </div>
       </motion.div>
-
-      <AnimatePresence>
-        {video && (
-          <motion.div
-            className="fixed inset-0 z-[90] grid place-items-center bg-navy/80 p-4 backdrop-blur"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            onClick={() => setVideo(false)}
-          >
-            <motion.div
-              initial={{ scale: 0.9 }}
-              animate={{ scale: 1 }}
-              exit={{ scale: 0.9 }}
-              onClick={(e) => e.stopPropagation()}
-              className="relative aspect-video w-full max-w-4xl overflow-hidden rounded-3xl shadow-luxe"
-            >
-              <motion.img
-                src={img.hero}
-                alt=""
-                className="h-full w-full object-cover"
-                animate={{ scale: [1, 1.15] }}
-                transition={{ duration: 12, ease: "linear" }}
-              />
-              <div className="absolute inset-0 grid place-items-center bg-navy/30 text-center text-pearl">
-                <div>
-                  <p className="font-display text-5xl italic">The Nexora Story</p>
-                  <p className="mt-3 text-pearl/80">
-                    Shop beyond limits — 1,200+ verified sellers, 40 countries.
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={() => setVideo(false)}
-                aria-label="Close video"
-                className="absolute right-4 top-4 grid h-10 w-10 place-items-center rounded-full bg-pearl text-navy"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
     </section>
   );
 }
@@ -324,11 +239,7 @@ function Hero() {
 function CategoryRail() {
   const [active, setActive] = useState(4);
   const rail = useRef<HTMLDivElement>(null);
-  const items = [
-    ...categories.slice(0, 6).map((c) => ({ ...c, icon: null as null | typeof CookingPot })),
-    { id: "home" as const, name: "Kitchen", image: "", icon: CookingPot, blurb: "", subs: [] },
-    ...categories.slice(6).map((c) => ({ ...c, icon: null })),
-  ];
+  const items = categories.map((c) => ({ ...c, icon: null as null | typeof CookingPot }));
   const scroll = (d: number) => {
     setActive((a) => (a + d + items.length) % items.length);
     rail.current?.scrollBy({ left: d * 160, behavior: "smooth" });
@@ -520,14 +431,16 @@ function Campaigns() {
 }
 
 function Trending() {
-  const list = [...products]
-    .sort((a, b) => b.reviews - a.reviews)
+  const catalogProducts = useStore((s) => s.catalogProducts);
+  const list = [...catalogProducts]
     .filter(
       (p) =>
+        p.stock > 0 &&
         p.image !== img.bannerPhone &&
         p.image !== img.bannerFashion &&
         p.image !== img.bannerLiving,
     )
+    .sort((a, b) => b.reviews - a.reviews)
     .slice(0, 6);
   return (
     <section className="mx-auto mt-20 max-w-[1440px] px-4 md:px-10">
@@ -687,7 +600,11 @@ function Editorial() {
 
 function BestSellers() {
   const rail = useRef<HTMLDivElement>(null);
-  const list = [...products].sort((a, b) => b.rating - a.rating).slice(0, 10);
+  const catalogProducts = useStore((s) => s.catalogProducts);
+  const list = [...catalogProducts]
+    .filter((p) => p.stock > 0)
+    .sort((a, b) => b.rating - a.rating)
+    .slice(0, 10);
   return (
     <section className="mx-auto mt-24 max-w-[1440px] px-4 md:px-10">
       <SectionTitle
@@ -752,7 +669,8 @@ function Counter({ to, suffix = "" }: { to: number; suffix?: string }) {
 }
 
 function Spotlight() {
-  const vs = vendors.filter((v) => v.status === "approved").slice(0, 4);
+  const catalogVendors = useStore((s) => s.catalogVendors);
+  const vs = catalogVendors.filter((v) => v.status === "approved").slice(0, 4);
   return (
     <section className="relative mt-24 overflow-hidden bg-navy-gradient py-20 text-pearl">
       <div className="pointer-events-none absolute -left-40 top-10 h-96 w-96 rounded-full bg-gold/20 blur-3xl" />
@@ -770,14 +688,11 @@ function Spotlight() {
             {[
               [1200, "+", "Verified sellers"],
               [40, "", "Countries"],
-              [2.4, "M", "Happy customers"],
+              [24, "L+", "Happy customers"],
             ].map(([n, s, l]) => (
               <div key={l as string}>
                 <p className="font-display text-4xl text-gold-soft">
-                  <Counter
-                    to={Number(n) < 10 ? 24 : (n as number)}
-                    suffix={Number(n) < 10 ? "L+" : (s as string)}
-                  />
+                  <Counter to={Number(n)} suffix={s as string} />
                 </p>
                 <p className="text-sm text-pearl/60">{l as string}</p>
               </div>
@@ -820,7 +735,11 @@ function Spotlight() {
 
 function FlashDeals() {
   const [h, m, s] = useCountdown();
-  const deals = [...products].sort((a, b) => a.price / a.mrp - b.price / b.mrp).slice(0, 4);
+  const catalogProducts = useStore((st) => st.catalogProducts);
+  const deals = [...catalogProducts]
+    .filter((p) => p.stock > 0)
+    .sort((a, b) => a.price / a.mrp - b.price / b.mrp)
+    .slice(0, 4);
   return (
     <section className="mx-auto mt-24 max-w-[1440px] px-4 md:px-10">
       <div className="grid gap-6 rounded-[2.5rem] bg-pearl-gradient p-6 shadow-luxe ring-1 ring-border md:grid-cols-[360px_1fr] md:p-10">
@@ -875,12 +794,13 @@ function FlashDeals() {
 
 function Recent() {
   const recent = useStore((s) => s.recent);
+  const catalogProducts = useStore((s) => s.catalogProducts);
   const list = (
     recent.length
       ? recent
-          .map((id) => products.find((p) => p.id === id))
+          .map((id) => catalogProducts.find((p) => p.id === id))
           .filter((p): p is NonNullable<typeof p> => !!p)
-      : products.slice(6, 12)
+      : catalogProducts.slice(6, 12)
   ).slice(0, 6);
   return (
     <section className="mx-auto mt-24 max-w-[1440px] px-4 md:px-10">

@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "framer-motion";
 import { Minus, Plus, ShoppingBag, Trash2, X } from "lucide-react";
-import { getProduct, inr } from "@/lib/data";
+import { inr } from "@/lib/data";
 import { cartTotals, FREE_SHIPPING_MIN } from "@/lib/pricing";
 import { useStore } from "@/lib/store";
 
@@ -9,8 +9,10 @@ export function CartDrawer() {
   const open = useStore((s) => s.cartOpen);
   const cart = useStore((s) => s.cart);
   const coupon = useStore((s) => s.coupon);
+  const catalogProducts = useStore((s) => s.catalogProducts);
+  const findProduct = (id: string) => catalogProducts.find((p) => p.id === id);
   const { setCartOpen, setQty, remove } = useStore.getState();
-  const subtotal = cart.reduce((a, c) => a + (getProduct(c.id)?.price ?? 0) * c.qty, 0);
+  const subtotal = cart.reduce((a, c) => a + (findProduct(c.id)?.price ?? 0) * c.qty, 0);
   const t = cartTotals(subtotal, coupon);
   const progress = Math.min(100, (subtotal / FREE_SHIPPING_MIN) * 100);
 
@@ -73,29 +75,38 @@ export function CartDrawer() {
               )}
               <AnimatePresence>
                 {cart.map((c) => {
-                  const p = getProduct(c.id);
+                  const p = findProduct(c.id);
                   if (!p) return null;
                   return (
                     <motion.div
                       layout
-                      key={c.id}
+                      key={`${c.id}::${c.variant ?? ""}`}
                       initial={{ opacity: 0, x: 40 }}
                       animate={{ opacity: 1, x: 0 }}
                       exit={{ opacity: 0, x: 60, height: 0 }}
                       className="flex gap-4 rounded-2xl border border-border bg-card p-3"
                     >
-                      <img
-                        src={p.image}
-                        alt=""
-                        className="h-20 w-20 rounded-xl bg-muted object-contain"
-                      />
+                      <Link to="/product/$id" params={{ id: p.id }} onClick={() => setCartOpen(false)}>
+                        <img
+                          src={p.image}
+                          alt={p.name}
+                          className="h-20 w-20 rounded-xl bg-muted object-contain"
+                        />
+                      </Link>
                       <div className="flex-1">
-                        <p className="line-clamp-1 text-sm font-semibold">{p.name}</p>
+                        <Link
+                          to="/product/$id"
+                          params={{ id: p.id }}
+                          onClick={() => setCartOpen(false)}
+                          className="line-clamp-1 text-sm font-semibold hover:text-gold-deep"
+                        >
+                          {p.name}
+                        </Link>
                         {c.variant && <p className="text-xs text-muted-foreground">{c.variant}</p>}
                         <div className="mt-2 flex items-center justify-between">
                           <div className="flex items-center rounded-full border border-border">
                             <button
-                              onClick={() => setQty(c.id, c.qty - 1)}
+                              onClick={() => setQty(c.id, c.qty - 1, c.variant, p.stock)}
                               aria-label="Decrease"
                               className="p-1.5"
                             >
@@ -103,9 +114,10 @@ export function CartDrawer() {
                             </button>
                             <span className="w-6 text-center text-sm">{c.qty}</span>
                             <button
-                              onClick={() => setQty(c.id, c.qty + 1)}
+                              onClick={() => setQty(c.id, c.qty + 1, c.variant, p.stock)}
+                              disabled={c.qty >= Math.min(10, p.stock)}
                               aria-label="Increase"
-                              className="p-1.5"
+                              className="p-1.5 disabled:opacity-40"
                             >
                               <Plus className="h-3 w-3" />
                             </button>
@@ -114,7 +126,7 @@ export function CartDrawer() {
                         </div>
                       </div>
                       <button
-                        onClick={() => remove(c.id)}
+                        onClick={() => remove(c.id, c.variant)}
                         aria-label="Remove"
                         className="self-start text-muted-foreground hover:text-sale"
                       >
@@ -137,6 +149,10 @@ export function CartDrawer() {
                     <span>-{inr(t.discount)}</span>
                   </div>
                 )}
+                <div className="flex justify-between text-sm">
+                  <span>Delivery</span>
+                  <span>{t.shipping ? inr(t.shipping) : "Free"}</span>
+                </div>
                 <div className="flex justify-between text-lg font-bold">
                   <span>Total</span>
                   <span>{inr(t.total)}</span>

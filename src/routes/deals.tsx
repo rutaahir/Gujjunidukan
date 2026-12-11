@@ -1,10 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { motion } from "framer-motion";
 import { Zap } from "lucide-react";
-import { products, discount } from "@/lib/data";
+import { discount } from "@/lib/data";
 import { img } from "@/lib/images";
 import { ProductCard } from "@/components/shop/ProductCard";
 import { useCountdown } from "@/lib/use-countdown";
+import { useStore } from "@/lib/store";
 
 export const Route = createFileRoute("/deals")({
   head: () => ({
@@ -26,7 +27,10 @@ export const Route = createFileRoute("/deals")({
 
 function Deals() {
   const [h, m, s] = useCountdown();
-  const list = [...products].sort((a, b) => discount(b) - discount(a));
+  const catalogProducts = useStore((st) => st.catalogProducts);
+  const list = [...catalogProducts]
+    .filter((p) => p.stock > 0)
+    .sort((a, b) => discount(b) - discount(a));
   return (
     <div className="mx-auto max-w-[1440px] px-4 pt-36 md:px-10 md:pt-44">
       <section className="relative overflow-hidden rounded-[2.5rem] bg-navy-gradient p-10 text-pearl md:p-16">

@@ -14,6 +14,23 @@ export interface AuthUser {
   role: "customer" | "vendor" | "admin" | "support";
   tier: "Standard" | "Silver" | "Gold" | "Platinum";
   points: number;
+  vendorId?: string | null;
+}
+
+export interface JwtPayload {
+  id: string;
+  email: string;
+  role: AuthUser["role"];
+  fullName: string;
+}
+
+export function verifyAuthToken(token?: string | null): JwtPayload | null {
+  if (!token || token === "demo_token_valid") return null;
+  try {
+    return jwt.verify(token, JWT_SECRET) as JwtPayload;
+  } catch {
+    return null;
+  }
 }
 
 export interface AddressRecord {
@@ -74,8 +91,8 @@ export async function registerUser(input: {
   email: string;
   password: string;
   fullName: string;
-  phone?: string;
-  role?: "customer" | "vendor";
+  phone?: string | undefined;
+  role?: "customer" | "vendor" | undefined;
 }): Promise<{ success: boolean; user?: AuthUser; token?: string; error?: string }> {
   try {
     const email = input.email.trim().toLowerCase();
@@ -96,6 +113,28 @@ export async function registerUser(input: {
       [id, email, input.phone || null, passwordHash, input.fullName.trim(), role],
     );
 
+    let vendorId: string | null = null;
+    if (role === "vendor") {
+      const baseSlug = input.fullName
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/(^-|-$)/g, "");
+      vendorId = `${baseSlug || "seller"}-${id.slice(-4)}`;
+      await query<ResultSetHeader>(
+        `INSERT INTO vendors (id, user_id, name, slug, tagline, story, city, status, is_verified, commission_rate)
+         VALUES (?, ?, ?, ?, ?, ?, 'Ahmedabad', 'pending', FALSE, 10.00)`,
+        [
+          vendorId,
+          id,
+          `${input.fullName.trim()} Store`,
+          vendorId,
+          `Curated collection by ${input.fullName.trim()}`,
+          `Welcome to ${input.fullName.trim()} Store on Nexora.`,
+        ],
+      );
+    }
+
     const user: AuthUser = {
       id,
       email,
@@ -104,6 +143,7 @@ export async function registerUser(input: {
       role,
       tier: "Standard",
       points: 100,
+      ...(vendorId ? { vendorId } : {}),
     };
 
     const token = generateToken(user);
@@ -143,6 +183,15 @@ export async function loginUser(input: {
       return { success: false, error: "Incorrect password. Please try again." };
     }
 
+    let vendorId: string | null = null;
+    if (row["role"] === "vendor") {
+      const vRows = await query<RowDataPacket[]>(
+        "SELECT id FROM vendors WHERE user_id = ? LIMIT 1",
+        [row["id"]],
+      );
+      if (vRows[0]) vendorId = String(vRows[0]["id"]);
+    }
+
     const user: AuthUser = {
       id: row["id"],
       email: row["email"],
@@ -151,6 +200,7 @@ export async function loginUser(input: {
       role: row["role"],
       tier: row["tier"],
       points: Number(row["points"]) || 0,
+      ...(vendorId ? { vendorId } : {}),
     };
 
     const token = generateToken(user);
@@ -195,11 +245,11 @@ export async function updateUserProfile(
   data: { fullName?: string; phone?: string },
 ): Promise<boolean> {
   try {
-    await query<ResultSetHeader>(
+    const res = await query<ResultSetHeader>(
       "UPDATE users SET full_name = COALESCE(?, full_name), phone = COALESCE(?, phone) WHERE id = ?",
       [data.fullName || null, data.phone || null, userId],
     );
-    return true;
+    return res.affectedRows > 0;
   } catch {
     return false;
   }
