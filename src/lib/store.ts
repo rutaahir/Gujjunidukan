@@ -1,0 +1,238 @@
+import { create } from "zustand";
+import { persist } from "zustand/middleware";
+import type { CommissionSettings } from "./pricing";
+import { vendors as seedVendors, type Vendor } from "./data";
+
+export type CartItem = { id: string; qty: number; variant?: string };
+export type Order = {
+  id: string;
+  date: string;
+  items: CartItem[];
+  total: number;
+  status: "Processing" | "Shipped" | "Out for delivery" | "Delivered";
+  address: string;
+};
+export type VendorProduct = {
+  id: string;
+  name: string;
+  category: string;
+  price: number;
+  stock: number;
+  status: "Active" | "Draft";
+};
+
+export type AuthUser = {
+  id: string;
+  email: string;
+  fullName: string;
+  phone: string | null;
+  role: "customer" | "vendor" | "admin" | "support";
+  tier: "Standard" | "Silver" | "Gold" | "Platinum";
+  points: number;
+};
+
+type State = {
+  user: AuthUser | null;
+  token: string | null;
+  authModalOpen: boolean;
+  cart: CartItem[];
+  saved: CartItem[];
+  wishlist: string[];
+  recent: string[];
+  compare: string[];
+  coupon: string | null;
+  orders: Order[];
+  cartOpen: boolean;
+  location: string;
+  commission: CommissionSettings;
+  vendorStatus: Record<string, Vendor["status"]>;
+  vendorProducts: VendorProduct[];
+  login: (user: AuthUser, token: string) => void;
+  logout: () => void;
+  updateUser: (patch: Partial<AuthUser>) => void;
+  setAuthModalOpen: (b: boolean) => void;
+  add: (id: string, qty?: number, variant?: string) => void;
+  setQty: (id: string, qty: number) => void;
+  remove: (id: string) => void;
+  saveForLater: (id: string) => void;
+  moveToCart: (id: string) => void;
+  toggleWish: (id: string) => boolean;
+  toggleCompare: (id: string) => void;
+  view: (id: string) => void;
+  setCoupon: (c: string | null) => void;
+  placeOrder: (o: Order) => void;
+  setCartOpen: (b: boolean) => void;
+  setLocation: (l: string) => void;
+  setCommission: (c: CommissionSettings) => void;
+  setVendorStatus: (id: string, s: Vendor["status"]) => void;
+  addVendorProduct: (p: VendorProduct) => void;
+  removeVendorProduct: (id: string) => void;
+  updateVendorProduct: (id: string, patch: Partial<VendorProduct>) => void;
+};
+
+export const useStore = create<State>()(
+  persist(
+    (set, get) => ({
+      user: {
+        id: "usr_demo_01",
+        email: "harshil@example.com",
+        fullName: "Shah Harshil",
+        phone: "9876543210",
+        role: "customer",
+        tier: "Gold",
+        points: 2480,
+      },
+      token: "demo_token_valid",
+      authModalOpen: false,
+      login: (user, token) => set({ user, token, authModalOpen: false }),
+      logout: () => set({ user: null, token: null }),
+      updateUser: (patch) => set((s) => ({ user: s.user ? { ...s.user, ...patch } : null })),
+      setAuthModalOpen: (authModalOpen) => set({ authModalOpen }),
+      cart: [],
+      saved: [],
+      wishlist: [],
+      recent: [],
+      compare: [],
+      coupon: null,
+      cartOpen: false,
+      location: "Ahmedabad",
+      orders: [
+        {
+          id: "NX-48211",
+          date: "2026-11-18",
+          items: [{ id: "aurum-pods-pro", qty: 1 }],
+          total: 12999,
+          status: "Out for delivery",
+          address: "Satellite, Ahmedabad",
+        },
+        {
+          id: "NX-47102",
+          date: "2026-10-30",
+          items: [
+            { id: "maison-tote", qty: 1 },
+            { id: "glow-rouge", qty: 2 },
+          ],
+          total: 13497,
+          status: "Delivered",
+          address: "Satellite, Ahmedabad",
+        },
+      ],
+      commission: {
+        defaultRate: 10,
+        vendorRates: { "aurum-tech": 8, "maison-elle": 15 },
+        categoryRates: { electronics: 7, fashion: 12 },
+      },
+      vendorStatus: Object.fromEntries(seedVendors.map((v) => [v.id, v.status])),
+      vendorProducts: [
+        {
+          id: "VP-1",
+          name: "Aurum Chrono S9 Smartwatch",
+          category: "Electronics",
+          price: 17999,
+          stock: 34,
+          status: "Active",
+        },
+        {
+          id: "VP-2",
+          name: "Aurum Pods Pro 2",
+          category: "Electronics",
+          price: 12999,
+          stock: 120,
+          status: "Active",
+        },
+        {
+          id: "VP-3",
+          name: "Aurum Studio ANC Headphones",
+          category: "Electronics",
+          price: 24990,
+          stock: 4,
+          status: "Active",
+        },
+        {
+          id: "VP-4",
+          name: "Lumen R6 Mirrorless Camera",
+          category: "Electronics",
+          price: 154999,
+          stock: 6,
+          status: "Active",
+        },
+        {
+          id: "VP-5",
+          name: "Aurum Mini Speaker",
+          category: "Electronics",
+          price: 6999,
+          stock: 0,
+          status: "Draft",
+        },
+      ],
+      add: (id, qty = 1, variant) =>
+        set((s) => {
+          const ex = s.cart.find((c) => c.id === id);
+          return {
+            cart: ex
+              ? s.cart.map((c) =>
+                  c.id === id ? { ...c, qty: c.qty + qty, ...(variant ? { variant } : {}) } : c,
+                )
+              : [...s.cart, variant ? { id, qty, variant } : { id, qty }],
+          };
+        }),
+      setQty: (id, qty) =>
+        set((s) => ({
+          cart: s.cart.map((c) =>
+            c.id === id ? { ...c, qty: Math.max(1, Math.min(10, qty)) } : c,
+          ),
+        })),
+      remove: (id) => set((s) => ({ cart: s.cart.filter((c) => c.id !== id) })),
+      saveForLater: (id) =>
+        set((s) => {
+          const it = s.cart.find((c) => c.id === id);
+          return it
+            ? {
+                cart: s.cart.filter((c) => c.id !== id),
+                saved: [...s.saved.filter((x) => x.id !== id), it],
+              }
+            : {};
+        }),
+      moveToCart: (id) =>
+        set((s) => {
+          const it = s.saved.find((c) => c.id === id);
+          return it
+            ? {
+                saved: s.saved.filter((c) => c.id !== id),
+                cart: [...s.cart.filter((x) => x.id !== id), it],
+              }
+            : {};
+        }),
+      toggleWish: (id) => {
+        const has = get().wishlist.includes(id);
+        set((s) => ({ wishlist: has ? s.wishlist.filter((w) => w !== id) : [...s.wishlist, id] }));
+        return !has;
+      },
+      toggleCompare: (id) =>
+        set((s) => ({
+          compare: s.compare.includes(id)
+            ? s.compare.filter((c) => c !== id)
+            : [...s.compare, id].slice(-3),
+        })),
+      view: (id) => set((s) => ({ recent: [id, ...s.recent.filter((r) => r !== id)].slice(0, 8) })),
+      setCoupon: (coupon) => set({ coupon }),
+      placeOrder: (o) => set((s) => ({ orders: [o, ...s.orders], cart: [], coupon: null })),
+      setCartOpen: (cartOpen) => set({ cartOpen }),
+      setLocation: (location) => set({ location }),
+      setCommission: (commission) => set({ commission }),
+      setVendorStatus: (id, st) => set((s) => ({ vendorStatus: { ...s.vendorStatus, [id]: st } })),
+      addVendorProduct: (p) => set((s) => ({ vendorProducts: [p, ...s.vendorProducts] })),
+      removeVendorProduct: (id) =>
+        set((s) => ({ vendorProducts: s.vendorProducts.filter((p) => p.id !== id) })),
+      updateVendorProduct: (id, patch) =>
+        set((s) => ({
+          vendorProducts: s.vendorProducts.map((p) => (p.id === id ? { ...p, ...patch } : p)),
+        })),
+    }),
+    {
+      name: "nexora-store",
+      skipHydration: true,
+      partialize: ({ cartOpen: _c, authModalOpen: _a, ...rest }) => rest,
+    },
+  ),
+);

@@ -1,0 +1,399 @@
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { AnimatePresence, motion } from "framer-motion";
+import { Check, CreditCard, Landmark, Loader2, Smartphone, Wallet, Download, FileText } from "lucide-react";
+import { useState } from "react";
+import { toast } from "sonner";
+import { getProduct, getVendor, inr } from "@/lib/data";
+import { cartTotals } from "@/lib/pricing";
+import { useStore } from "@/lib/store";
+import { useCartGroups } from "@/lib/use-cart";
+import { cn } from "@/lib/utils";
+import { submitOrderFn } from "@/lib/api";
+
+export const Route = createFileRoute("/checkout")({
+  head: () => ({
+    meta: [
+      { title: "Checkout — Nexora" },
+      { name: "description", content: "Secure demo checkout for your Nexora order." },
+      { property: "og:title", content: "Checkout — Nexora" },
+      { property: "og:description", content: "Complete your Nexora order." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary" },
+    ],
+  }),
+  component: Checkout,
+});
+
+const steps = ["Address", "Delivery", "Payment"];
+
+function Checkout() {
+  const { cart, groups, subtotal } = useCartGroups();
+  const coupon = useStore((s) => s.coupon);
+  const user = useStore((s) => s.user);
+  const [step, setStep] = useState(0);
+  const [addr, setAddr] = useState({
+    name: user?.fullName || "Harshil Shah",
+    phone: user?.phone?.replace(/\D/g, "").slice(-10) || "9876543210",
+    line: "12, Satellite Road",
+    city: "Ahmedabad",
+    pin: "380015",
+  });
+  const [method, setMethod] = useState<"standard" | "express">("standard");
+  const [pay, setPay] = useState<"card" | "upi" | "netbanking" | "cod">("card");
+  const [placing, setPlacing] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
+  const t = cartTotals(subtotal, coupon, method);
+
+  const next = () => {
+    if (
+      step === 0 &&
+      (!addr.name || !/^\d{10}$/.test(addr.phone) || !addr.line || !/^\d{6}$/.test(addr.pin))
+    ) {
+      toast.error("Please complete the address with a 10-digit phone and 6-digit PIN");
+      return;
+    }
+    setStep((s) => s + 1);
+  };
+  const place = () => {
+    setPlacing(true);
+    setTimeout(() => {
+      const id = "NX-" + Math.floor(10000 + Math.random() * 89999);
+      const address = `${addr.line}, ${addr.city}`;
+      useStore.getState().placeOrder({
+        id,
+        date: new Date().toISOString().slice(0, 10),
+        items: cart,
+        total: t.total,
+        status: "Processing",
+        address,
+      });
+
+      // Synchronize placed order into MySQL orders table
+      void submitOrderFn({
+        data: {
+          id,
+          ...(user?.id ? { userId: user.id } : {}),
+          subtotal: t.subtotal,
+          discount: t.discount,
+          shippingFee: t.shipping,
+          total: t.total,
+          ...(coupon ? { couponCode: coupon } : {}),
+          status: "Processing",
+          shippingMethod: method,
+          paymentMethod: pay,
+          address,
+          items: cart,
+        },
+      }).catch((err) => {
+        console.warn("[MySQL] Async order sync skipped:", err);
+      });
+
+      setPlacing(false);
+      setDone(id);
+    }, 1600);
+  };
+
+  if (done)
+    return (
+      <div className="grid min-h-screen place-items-center px-4 pt-32">
+        <motion.div
+          initial={{ scale: 0.9, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          className="max-w-lg rounded-[2.5rem] bg-card p-12 text-center shadow-luxe"
+        >
+          <motion.div
+            initial={{ scale: 0, rotate: -90 }}
+            animate={{ scale: 1, rotate: 0 }}
+            transition={{ type: "spring", delay: 0.2 }}
+            className="mx-auto grid h-24 w-24 place-items-center rounded-full bg-gold-gradient shadow-gold"
+          >
+            <Check className="h-12 w-12 text-navy" />
+          </motion.div>
+          <h1 className="mt-6 font-display text-4xl">Order confirmed</h1>
+          <p className="mt-2 text-muted-foreground">
+            Order <b className="text-foreground">{done}</b> is being prepared. This was a demo
+            payment — no money was charged.
+          </p>
+          <div className="mt-8 flex flex-wrap justify-center gap-3">
+            <button
+              onClick={() => {
+                const invoiceContent = `
+=========================================
+            NEXORA MARKETPLACE
+        TAX INVOICE & ORDER SUMMARY
+=========================================
+Order ID:       ${done}
+Date:           ${new Date().toISOString().slice(0, 10)}
+Customer:       ${addr.name}
+Phone:          ${addr.phone}
+Address:        ${addr.line}, ${addr.city} - ${addr.pin}
+Payment Method: ${pay.toUpperCase()} (VERIFIED)
+Payment Status: COMPLETED / PAID
+
+-----------------------------------------
+ITEMS PURCHASED:
+${cart.map((c, i) => `${i + 1}. Item SKU: ${c.id} | Qty: ${c.qty}`).join("\n")}
+-----------------------------------------
+Subtotal:       ${inr(t.subtotal)}
+Discount:      -${inr(t.discount)}
+Delivery:       ${t.shipping ? inr(t.shipping) : "Free"}
+TOTAL AMOUNT:   ${inr(t.total)}
+=========================================
+Thank you for shopping on Nexora!
+Questions? Contact support@nexora.com
+=========================================
+`;
+                const blob = new Blob([invoiceContent], { type: "text/plain" });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement("a");
+                a.href = url;
+                a.download = `Invoice-${done}.txt`;
+                a.click();
+                URL.revokeObjectURL(url);
+                toast.success("Tax Invoice downloaded!");
+              }}
+              className="flex items-center gap-2 rounded-full border border-gold/40 bg-gold/10 px-6 py-3 text-sm font-semibold text-gold-deep hover:bg-gold/20 transition"
+            >
+              <Download className="h-4 w-4" />
+              Download Tax Invoice
+            </button>
+            <Link
+              to="/account"
+              search={{ tab: "orders" }}
+              className="rounded-full bg-navy px-6 py-3 text-sm text-pearl"
+            >
+              Track order
+            </Link>
+            <Link to="/shop" className="rounded-full border border-border px-6 py-3 text-sm">
+              Keep shopping
+            </Link>
+          </div>
+        </motion.div>
+      </div>
+    );
+
+  if (!cart.length)
+    return (
+      <div className="grid min-h-[70vh] place-items-center pt-32 text-center">
+        <div>
+          <p className="font-display text-3xl">Nothing to check out</p>
+          <Link
+            to="/shop"
+            className="mt-4 inline-block rounded-full bg-navy px-6 py-3 text-sm text-pearl"
+          >
+            Shop now
+          </Link>
+        </div>
+      </div>
+    );
+
+  const field = (k: keyof typeof addr, label: string) => (
+    <label className="block text-sm">
+      <span className="mb-1 block text-muted-foreground">{label}</span>
+      <input
+        value={addr[k]}
+        onChange={(e) => setAddr({ ...addr, [k]: e.target.value })}
+        className="w-full rounded-xl border border-border bg-background px-4 py-3 outline-none focus:border-gold"
+      />
+    </label>
+  );
+
+  return (
+    <div className="mx-auto max-w-[1300px] px-4 pt-36 md:px-10 md:pt-44">
+      <h1 className="font-display text-5xl">Checkout</h1>
+      <div className="mt-8 flex items-center gap-3">
+        {steps.map((s, i) => (
+          <div key={s} className="flex items-center gap-3">
+            <span
+              className={cn(
+                "grid h-9 w-9 place-items-center rounded-full text-sm font-bold transition",
+                i <= step ? "bg-gold-gradient text-navy" : "bg-muted text-muted-foreground",
+              )}
+            >
+              {i < step ? <Check className="h-4 w-4" /> : i + 1}
+            </span>
+            <span className={cn("text-sm font-semibold", i > step && "text-muted-foreground")}>
+              {s}
+            </span>
+            {i < 2 && <span className="h-px w-10 bg-border md:w-20" />}
+          </div>
+        ))}
+      </div>
+      <div className="mt-10 grid gap-10 lg:grid-cols-[1fr_400px]">
+        <div className="rounded-3xl border border-border bg-card p-8">
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={step}
+              initial={{ opacity: 0, x: 30 }}
+              animate={{ opacity: 1, x: 0 }}
+              exit={{ opacity: 0, x: -30 }}
+            >
+              {step === 0 && (
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <h2 className="font-display text-2xl sm:col-span-2">Delivery address</h2>
+                  {field("name", "Full name")}
+                  {field("phone", "Phone")}
+                  <div className="sm:col-span-2">{field("line", "Address")}</div>
+                  {field("city", "City")}
+                  {field("pin", "PIN code")}
+                </div>
+              )}
+              {step === 1 && (
+                <div className="space-y-4">
+                  <h2 className="font-display text-2xl">Delivery method</h2>
+                  {(
+                    [
+                      ["standard", "Standard", "3–5 days", "Free over ₹999"],
+                      ["express", "Express", "Next day", inr(249)],
+                    ] as const
+                  ).map(([k, l, d, pr]) => (
+                    <button
+                      key={k}
+                      onClick={() => setMethod(k)}
+                      className={cn(
+                        "flex w-full items-center justify-between rounded-2xl border-2 p-5 text-left transition",
+                        method === k ? "border-gold bg-gold/5" : "border-border",
+                      )}
+                    >
+                      <div>
+                        <p className="font-semibold">{l}</p>
+                        <p className="text-sm text-muted-foreground">{d}</p>
+                      </div>
+                      <span className="font-semibold">{pr}</span>
+                    </button>
+                  ))}
+                  <div className="mt-6 space-y-3">
+                    <p className="text-sm font-semibold">
+                      Your order ships in {Object.keys(groups).length} package(s)
+                    </p>
+                    {Object.entries(groups).map(([v, items]) => (
+                      <div key={v} className="rounded-2xl bg-muted p-4 text-sm">
+                        <p className="font-semibold">{getVendor(v)?.name}</p>
+                        <p className="text-muted-foreground">
+                          {items.map((i) => getProduct(i.id)?.name).join(", ")}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {step === 2 && (
+                <div className="space-y-4">
+                  <h2 className="font-display text-2xl">Payment</h2>
+                  <p className="rounded-xl bg-accent px-4 py-2 text-xs">
+                    Demo mode — no real payment will be processed.
+                  </p>
+                  <div className="grid grid-cols-2 gap-3">
+                    {(
+                      [
+                        ["card", CreditCard, "Card"],
+                        ["upi", Smartphone, "UPI"],
+                        ["netbanking", Landmark, "Net banking"],
+                        ["cod", Wallet, "Cash on delivery"],
+                      ] as const
+                    ).map(([k, I, l]) => (
+                      <button
+                        key={k}
+                        onClick={() => setPay(k)}
+                        className={cn(
+                          "flex items-center gap-3 rounded-2xl border-2 p-4 text-sm font-semibold transition",
+                          pay === k ? "border-gold bg-gold/5" : "border-border",
+                        )}
+                      >
+                        <I className="h-5 w-5 text-gold-deep" />
+                        {l}
+                      </button>
+                    ))}
+                  </div>
+                  {pay === "card" && (
+                    <div className="relative mt-4 h-48 overflow-hidden rounded-3xl bg-navy-gradient p-6 text-pearl shadow-luxe">
+                      <div className="absolute -right-10 -top-10 h-40 w-40 rounded-full bg-gold/30 blur-2xl" />
+                      <p className="font-display text-xl">Nexora Black</p>
+                      <p className="mt-10 font-mono text-xl tracking-widest">4242 4242 4242 4242</p>
+                      <p className="mt-4 text-xs text-pearl/60">
+                        {addr.name.toUpperCase()} · 12/29
+                      </p>
+                    </div>
+                  )}
+                  {pay === "upi" && (
+                    <input
+                      defaultValue="harshil@upi"
+                      className="w-full rounded-xl border border-border bg-background px-4 py-3"
+                      aria-label="UPI ID"
+                    />
+                  )}
+                </div>
+              )}
+            </motion.div>
+          </AnimatePresence>
+          <div className="mt-8 flex justify-between">
+            <button
+              disabled={step === 0}
+              onClick={() => setStep((s) => s - 1)}
+              className="rounded-full border border-border px-6 py-3 text-sm disabled:opacity-40"
+            >
+              Back
+            </button>
+            {step < 2 ? (
+              <button
+                onClick={next}
+                className="rounded-full bg-navy px-8 py-3 text-sm font-semibold text-pearl"
+              >
+                Continue
+              </button>
+            ) : (
+              <button
+                onClick={place}
+                disabled={placing}
+                className="flex items-center gap-2 rounded-full bg-gold-gradient px-8 py-3 text-sm font-semibold text-navy shadow-gold"
+              >
+                {placing && <Loader2 className="h-4 w-4 animate-spin" />}
+                {placing ? "Processing…" : `Pay ${inr(t.total)}`}
+              </button>
+            )}
+          </div>
+        </div>
+        <aside className="h-fit space-y-3 rounded-3xl bg-card p-6 shadow-luxe ring-1 ring-border">
+          <h2 className="font-display text-xl">Order summary</h2>
+          {cart.map((c) => {
+            const p = getProduct(c.id);
+            if (!p) return null;
+            return (
+              <div key={c.id} className="flex items-center gap-3 text-sm">
+                <img
+                  src={p.image}
+                  alt=""
+                  className="h-12 w-12 rounded-lg bg-muted object-contain"
+                />
+                <span className="flex-1 line-clamp-1">
+                  {p.name} × {c.qty}
+                </span>
+                <span>{inr(p.price * c.qty)}</span>
+              </div>
+            );
+          })}
+          <div className="space-y-1 border-t border-border pt-3 text-sm">
+            <div className="flex justify-between">
+              <span>Subtotal</span>
+              <span>{inr(t.subtotal)}</span>
+            </div>
+            {t.discount > 0 && (
+              <div className="flex justify-between text-gold-deep">
+                <span>Discount</span>
+                <span>-{inr(t.discount)}</span>
+              </div>
+            )}
+            <div className="flex justify-between">
+              <span>Delivery</span>
+              <span>{t.shipping ? inr(t.shipping) : "Free"}</span>
+            </div>
+          </div>
+          <div className="flex justify-between border-t border-border pt-3 text-lg font-bold">
+            <span>Total</span>
+            <span>{inr(t.total)}</span>
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}

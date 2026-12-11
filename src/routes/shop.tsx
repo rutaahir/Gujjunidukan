@@ -1,0 +1,470 @@
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { AnimatePresence, motion } from "framer-motion";
+import { ChevronRight, Grid3x3, List, SlidersHorizontal, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { categories, getProduct, inr, products as defaultProducts, vendors } from "@/lib/data";
+import { useStore } from "@/lib/store";
+import { ProductCard } from "@/components/shop/ProductCard";
+import { Stars } from "@/components/shop/bits";
+import { Slider } from "@/components/ui/slider";
+import { Skeleton } from "@/components/ui/skeleton";
+import { cn } from "@/lib/utils";
+import { fetchProductsFn } from "@/lib/api";
+
+type Search = { q?: string | undefined; cat?: string | undefined; sort?: string | undefined };
+
+export const Route = createFileRoute("/shop")({
+  validateSearch: (s: Record<string, unknown>): Search => ({
+    q: typeof s["q"] === "string" ? s["q"] : undefined,
+    cat: typeof s["cat"] === "string" ? s["cat"] : undefined,
+    sort: typeof s["sort"] === "string" ? s["sort"] : undefined,
+  }),
+  head: () => ({
+    meta: [
+      { title: "Shop All — Nexora" },
+      {
+        name: "description",
+        content:
+          "Browse premium products from verified sellers with filters for price, brand, rating and more.",
+      },
+      { property: "og:title", content: "Shop All — Nexora" },
+      { property: "og:description", content: "Premium products from verified sellers." },
+      { property: "og:type", content: "website" },
+      { name: "twitter:card", content: "summary_large_image" },
+    ],
+  }),
+  loader: async () => {
+    return await fetchProductsFn();
+  },
+  component: Shop,
+});
+
+const PAGE = 8;
+
+function Shop() {
+  const loadedProducts = Route.useLoaderData();
+  const products = loadedProducts && loadedProducts.length ? loadedProducts : defaultProducts;
+  const { q, cat, sort: sortParam } = Route.useSearch();
+  const navigate = Route.useNavigate();
+  const [price, setPrice] = useState<[number, number]>([0, 160000]);
+  const [brands, setBrands] = useState<string[]>([]);
+  const [vendorSel, setVendorSel] = useState<string[]>([]);
+  const [minRating, setMinRating] = useState(0);
+  const [inStock, setInStock] = useState(false);
+  const [sort, setSort] = useState(sortParam ?? "featured");
+  const [layout, setLayout] = useState<"grid" | "list">("grid");
+  const [count, setCount] = useState(PAGE);
+  const [loading, setLoading] = useState(true);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const compare = useStore((s) => s.compare);
+  const [showCompare, setShowCompare] = useState(false);
+  const category = categories.find((c) => c.id === cat);
+
+  useEffect(() => {
+    setLoading(true);
+    const t = setTimeout(() => setLoading(false), 450);
+    return () => clearTimeout(t);
+  }, [cat, q]);
+
+  const allBrands = [...new Set(products.map((p) => p.brand))];
+  const list = useMemo(() => {
+    let r = products.filter(
+      (p) =>
+        (!cat || p.category === cat) &&
+        (!q ||
+          (p.name + " " + p.brand + " " + p.category).toLowerCase().includes(q.toLowerCase())) &&
+        p.price >= price[0] &&
+        p.price <= price[1] &&
+        (!brands.length || brands.includes(p.brand)) &&
+        (!vendorSel.length || vendorSel.includes(p.vendorId)) &&
+        p.rating >= minRating &&
+        (!inStock || p.stock > 0),
+    );
+    if (sort === "low") r = [...r].sort((a, b) => a.price - b.price);
+    if (sort === "high") r = [...r].sort((a, b) => b.price - a.price);
+    if (sort === "rating") r = [...r].sort((a, b) => b.rating - a.rating);
+    if (sort === "popular") r = [...r].sort((a, b) => b.reviews - a.reviews);
+    if (sort === "discount") r = [...r].sort((a, b) => a.price / a.mrp - b.price / b.mrp);
+    return r;
+  }, [cat, q, price, brands, vendorSel, minRating, inStock, sort, products]);
+
+  const toggle = (arr: string[], set: (v: string[]) => void, v: string) =>
+    set(arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v]);
+  const reset = () => {
+    setPrice([0, 160000]);
+    setBrands([]);
+    setVendorSel([]);
+    setMinRating(0);
+    setInStock(false);
+  };
+
+  const Filters = (
+    <div className="space-y-8">
+      <div>
+        <p className="mb-3 text-xs font-bold uppercase tracking-widest">Category</p>
+        <div className="flex flex-wrap gap-2">
+          <button
+            onClick={() => navigate({ search: (s) => ({ ...s, cat: undefined }) })}
+            className={cn(
+              "rounded-full border px-3 py-1.5 text-xs",
+              !cat ? "border-navy bg-navy text-pearl" : "border-border",
+            )}
+          >
+            All
+          </button>
+          {categories.map((c) => (
+            <button
+              key={c.id}
+              onClick={() => navigate({ search: (s) => ({ ...s, cat: c.id }) })}
+              className={cn(
+                "rounded-full border px-3 py-1.5 text-xs",
+                cat === c.id ? "border-navy bg-navy text-pearl" : "border-border",
+              )}
+            >
+              {c.name}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div>
+        <p className="mb-3 text-xs font-bold uppercase tracking-widest">Price</p>
+        <Slider
+          min={0}
+          max={160000}
+          step={500}
+          value={price}
+          onValueChange={(v) => setPrice([v[0] ?? 0, v[1] ?? 160000])}
+        />
+        <div className="mt-2 flex justify-between text-xs text-muted-foreground">
+          <span>{inr(price[0])}</span>
+          <span>{inr(price[1])}</span>
+        </div>
+      </div>
+      <div>
+        <p className="mb-3 text-xs font-bold uppercase tracking-widest">Brand</p>
+        {allBrands.map((b) => (
+          <label key={b} className="flex cursor-pointer items-center gap-2 py-1 text-sm">
+            <input
+              type="checkbox"
+              checked={brands.includes(b)}
+              onChange={() => toggle(brands, setBrands, b)}
+              className="accent-gold"
+            />
+            {b}
+          </label>
+        ))}
+      </div>
+      <div>
+        <p className="mb-3 text-xs font-bold uppercase tracking-widest">Seller</p>
+        {vendors.map((v) => (
+          <label key={v.id} className="flex cursor-pointer items-center gap-2 py-1 text-sm">
+            <input
+              type="checkbox"
+              checked={vendorSel.includes(v.id)}
+              onChange={() => toggle(vendorSel, setVendorSel, v.id)}
+              className="accent-gold"
+            />
+            {v.name}
+          </label>
+        ))}
+      </div>
+      <div>
+        <p className="mb-3 text-xs font-bold uppercase tracking-widest">Rating</p>
+        {[4.5, 4, 0].map((r) => (
+          <button
+            key={r}
+            onClick={() => setMinRating(r)}
+            className={cn(
+              "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-sm",
+              minRating === r && "bg-muted font-semibold",
+            )}
+          >
+            {r ? (
+              <>
+                <Stars value={r} /> {r}+
+              </>
+            ) : (
+              "Any rating"
+            )}
+          </button>
+        ))}
+      </div>
+      <label className="flex items-center justify-between text-sm font-medium">
+        In stock only{" "}
+        <input
+          type="checkbox"
+          checked={inStock}
+          onChange={(e) => setInStock(e.target.checked)}
+          className="h-4 w-4 accent-gold"
+        />
+      </label>
+      <button
+        onClick={reset}
+        className="w-full rounded-full border border-border py-2.5 text-sm font-semibold"
+      >
+        Reset filters
+      </button>
+    </div>
+  );
+
+  return (
+    <div className="mx-auto max-w-[1440px] px-4 pt-36 md:px-10 md:pt-44">
+      <section className="relative overflow-hidden rounded-[2.5rem] bg-navy-gradient px-8 py-12 text-pearl md:px-14">
+        {category && (
+          <motion.img
+            key={category.id}
+            initial={{ opacity: 0, scale: 1.1 }}
+            animate={{ opacity: 0.45, scale: 1 }}
+            src={category.image}
+            alt=""
+            className="absolute inset-y-0 right-0 h-full w-1/2 object-cover [mask-image:linear-gradient(to_left,black,transparent)]"
+          />
+        )}
+        <nav className="relative flex items-center gap-1 text-xs text-pearl/60">
+          <Link to="/">Home</Link>
+          <ChevronRight className="h-3 w-3" />
+          <Link to="/shop">Shop</Link>
+          {category && (
+            <>
+              <ChevronRight className="h-3 w-3" />
+              <span className="text-gold-soft">{category.name}</span>
+            </>
+          )}
+        </nav>
+        <motion.h1
+          key={"h-" + (cat ?? "all")}
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="relative mt-4 font-display text-5xl md:text-6xl"
+        >
+          {q ? (
+            <>
+              Results for <i className="text-gold-gradient">“{q}”</i>
+            </>
+          ) : (
+            (category?.name ?? (
+              <>
+                The <i className="text-gold-gradient">Collection</i>
+              </>
+            ))
+          )}
+        </motion.h1>
+        <p className="relative mt-3 max-w-lg text-pearl/70">
+          {category?.blurb ??
+            "Every product, every maker — handpicked across our global marketplace."}
+        </p>
+      </section>
+
+      <div className="mt-10 grid gap-10 lg:grid-cols-[260px_1fr]">
+        <aside className="hidden lg:block">{Filters}</aside>
+        <div>
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+            <p className="text-sm text-muted-foreground">
+              <b className="text-foreground">{list.length}</b> products
+            </p>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setFiltersOpen(true)}
+                className="flex items-center gap-2 rounded-full border border-border px-4 py-2 text-sm lg:hidden"
+              >
+                <SlidersHorizontal className="h-4 w-4" /> Filters
+              </button>
+              <select
+                value={sort}
+                onChange={(e) => setSort(e.target.value)}
+                className="rounded-full border border-border bg-card px-4 py-2 text-sm outline-none"
+                aria-label="Sort"
+              >
+                <option value="featured">Featured</option>
+                <option value="popular">Most popular</option>
+                <option value="low">Price: low to high</option>
+                <option value="high">Price: high to low</option>
+                <option value="rating">Top rated</option>
+                <option value="discount">Biggest discount</option>
+              </select>
+              <div className="flex rounded-full border border-border p-1">
+                <button
+                  onClick={() => setLayout("grid")}
+                  aria-label="Grid view"
+                  className={cn("rounded-full p-1.5", layout === "grid" && "bg-navy text-pearl")}
+                >
+                  <Grid3x3 className="h-4 w-4" />
+                </button>
+                <button
+                  onClick={() => setLayout("list")}
+                  aria-label="List view"
+                  className={cn("rounded-full p-1.5", layout === "list" && "bg-navy text-pearl")}
+                >
+                  <List className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          </div>
+          {loading ? (
+            <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-4">
+              {Array.from({ length: 8 }).map((_, i) => (
+                <div key={i} className="space-y-3">
+                  <Skeleton className="aspect-square rounded-2xl" />
+                  <Skeleton className="h-4 w-3/4" />
+                  <Skeleton className="h-4 w-1/2" />
+                </div>
+              ))}
+            </div>
+          ) : list.length === 0 ? (
+            <div className="rounded-3xl border border-dashed border-border p-16 text-center">
+              <p className="font-display text-2xl">No products match</p>
+              <button
+                onClick={reset}
+                className="mt-4 rounded-full bg-navy px-6 py-2.5 text-sm text-pearl"
+              >
+                Clear filters
+              </button>
+            </div>
+          ) : (
+            <div
+              className={cn(
+                "grid gap-4",
+                layout === "grid" ? "grid-cols-2 md:grid-cols-3 xl:grid-cols-4" : "grid-cols-1",
+              )}
+            >
+              {list.slice(0, count).map((p, i) => (
+                <ProductCard key={p.id} product={p} index={i} layout={layout} />
+              ))}
+            </div>
+          )}
+          {!loading && count < list.length && (
+            <div className="mt-10 text-center">
+              <button
+                onClick={() => setCount((c) => c + PAGE)}
+                className="rounded-full border border-navy px-8 py-3 text-sm font-semibold transition hover:bg-navy hover:text-pearl"
+              >
+                Load more ({list.length - count} left)
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <AnimatePresence>
+        {compare.length > 0 && (
+          <motion.div
+            initial={{ y: 100 }}
+            animate={{ y: 0 }}
+            exit={{ y: 100 }}
+            className="fixed inset-x-4 bottom-20 z-40 mx-auto flex max-w-2xl items-center gap-3 rounded-full bg-navy p-2 pl-6 text-pearl shadow-luxe md:bottom-6"
+          >
+            <span className="text-sm">Compare ({compare.length}/3)</span>
+            <div className="flex flex-1 gap-2">
+              {compare.map((id) => (
+                <img
+                  key={id}
+                  src={getProduct(id)?.image}
+                  alt=""
+                  className="h-10 w-10 rounded-full bg-pearl object-contain"
+                />
+              ))}
+            </div>
+            <button
+              onClick={() => useStore.setState({ compare: [] })}
+              className="text-xs text-pearl/60"
+            >
+              Clear
+            </button>
+            <button
+              onClick={() => setShowCompare(true)}
+              className="rounded-full bg-gold-gradient px-5 py-2.5 text-sm font-semibold text-navy"
+            >
+              Compare now
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {showCompare && (
+          <motion.div
+            className="fixed inset-0 z-[80] grid place-items-center bg-navy/50 p-4 backdrop-blur"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setShowCompare(false)}
+          >
+            <motion.div
+              initial={{ y: 30, scale: 0.95 }}
+              animate={{ y: 0, scale: 1 }}
+              onClick={(e) => e.stopPropagation()}
+              className="relative w-full max-w-4xl overflow-x-auto rounded-3xl bg-card p-8 shadow-luxe"
+            >
+              <button
+                onClick={() => setShowCompare(false)}
+                aria-label="Close"
+                className="absolute right-4 top-4"
+              >
+                <X />
+              </button>
+              <h3 className="mb-6 font-display text-3xl">Compare</h3>
+              <div
+                className="grid gap-6"
+                style={{ gridTemplateColumns: `repeat(${compare.length}, minmax(180px, 1fr))` }}
+              >
+                {compare.map((id) => {
+                  const p = getProduct(id);
+                  if (!p) return null;
+                  return (
+                    <div key={id} className="space-y-2 text-sm">
+                      <img
+                        src={p.image}
+                        alt=""
+                        className="h-36 w-full rounded-2xl bg-muted object-contain"
+                      />
+                      <p className="font-semibold">{p.name}</p>
+                      <p className="text-lg font-bold">{inr(p.price)}</p>
+                      <Stars value={p.rating} />
+                      <p className="text-muted-foreground">
+                        {p.brand} · {p.stock > 0 ? "In stock" : "Sold out"}
+                      </p>
+                      {Object.entries(p.specs).map(([k, v]) => (
+                        <p key={k}>
+                          <span className="text-muted-foreground">{k}:</span> {v}
+                        </p>
+                      ))}
+                    </div>
+                  );
+                })}
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {filtersOpen && (
+          <motion.div
+            className="fixed inset-0 z-[80] bg-navy/50 lg:hidden"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setFiltersOpen(false)}
+          >
+            <motion.div
+              initial={{ y: "100%" }}
+              animate={{ y: 0 }}
+              exit={{ y: "100%" }}
+              transition={{ type: "spring", damping: 30 }}
+              onClick={(e) => e.stopPropagation()}
+              className="absolute inset-x-0 bottom-0 max-h-[85vh] overflow-y-auto rounded-t-3xl bg-background p-6"
+            >
+              <div className="mb-6 flex justify-between">
+                <p className="font-display text-2xl">Filters</p>
+                <button onClick={() => setFiltersOpen(false)} aria-label="Close">
+                  <X />
+                </button>
+              </div>
+              {Filters}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}

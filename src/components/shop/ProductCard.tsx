@@ -1,0 +1,156 @@
+import { Link } from "@tanstack/react-router";
+import { motion, AnimatePresence } from "framer-motion";
+import { Heart, ShoppingBag, Eye, GitCompare, BadgeCheck } from "lucide-react";
+import { useState } from "react";
+import { toast } from "sonner";
+import { discount, getVendor, inr, type Product } from "@/lib/data";
+import { useStore } from "@/lib/store";
+import { cn } from "@/lib/utils";
+import { Stars } from "./bits";
+import { QuickView } from "./QuickView";
+
+export function ProductCard({
+  product,
+  index = 0,
+  layout = "grid",
+}: {
+  product: Product;
+  index?: number;
+  layout?: "grid" | "list";
+}) {
+  const wished = useStore((s) => s.wishlist.includes(product.id));
+  const compared = useStore((s) => s.compare.includes(product.id));
+  const { toggleWish, add, setCartOpen, toggleCompare } = useStore.getState();
+  const [quick, setQuick] = useState(false);
+  const [burst, setBurst] = useState(0);
+  const vendor = getVendor(product.vendorId);
+  const off = discount(product);
+  const out = product.stock === 0;
+
+  const wish = () => {
+    const on = toggleWish(product.id);
+    if (on) setBurst((b) => b + 1);
+    toast(on ? "Added to wishlist" : "Removed from wishlist", { description: product.name });
+  };
+  const addCart = () => {
+    add(product.id, 1, product.colors[0]);
+    toast.success("Added to bag", {
+      description: product.name,
+      action: { label: "View bag", onClick: () => setCartOpen(true) },
+    });
+  };
+
+  return (
+    <motion.article
+      initial={{ opacity: 0, y: 40 }}
+      whileInView={{ opacity: 1, y: 0 }}
+      viewport={{ once: true, margin: "-40px" }}
+      transition={{ duration: 0.6, delay: (index % 6) * 0.07, ease: [0.22, 1, 0.36, 1] }}
+      className={cn(
+        "group relative overflow-hidden rounded-2xl border border-border/70 bg-card transition-shadow duration-500 hover:shadow-luxe",
+        layout === "list" && "flex",
+      )}
+    >
+      <div
+        className={cn(
+          "relative overflow-hidden bg-pearl-gradient",
+          layout === "list" ? "w-56 shrink-0" : "aspect-[4/3.6]",
+        )}
+      >
+        <Link to="/product/$id" params={{ id: product.id }} aria-label={product.name}>
+          <img
+            src={product.image}
+            alt={product.name}
+            loading="lazy"
+            className="h-full w-full object-contain p-4 mix-blend-multiply transition-transform duration-700 ease-out group-hover:scale-110 group-hover:-rotate-2"
+          />
+        </Link>
+        {off > 0 && (
+          <span className="absolute left-3 top-3 rounded-md bg-sale px-2 py-0.5 text-xs font-bold text-gold-foreground">
+            -{off}%
+          </span>
+        )}
+        {product.tag && (
+          <span className="absolute left-3 top-9 rounded-md bg-navy px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-gold-soft">
+            {product.tag}
+          </span>
+        )}
+        <button
+          onClick={wish}
+          aria-label="Toggle wishlist"
+          className="absolute right-3 top-3 grid h-9 w-9 place-items-center rounded-full bg-card/90 shadow-sm transition hover:scale-110"
+        >
+          <motion.span
+            key={burst}
+            initial={{ scale: burst ? 0.4 : 1 }}
+            animate={{ scale: 1 }}
+            transition={{ type: "spring", stiffness: 500, damping: 12 }}
+          >
+            <Heart className={cn("h-4 w-4", wished ? "fill-sale text-sale" : "text-foreground")} />
+          </motion.span>
+        </button>
+        <div className="absolute inset-x-3 bottom-3 flex translate-y-4 gap-2 opacity-0 transition-all duration-500 group-hover:translate-y-0 group-hover:opacity-100">
+          <button
+            disabled={out}
+            onClick={addCart}
+            className="flex flex-1 items-center justify-center gap-1.5 rounded-full bg-navy py-2 text-xs font-semibold text-pearl transition hover:bg-navy-soft disabled:opacity-50"
+          >
+            <ShoppingBag className="h-3.5 w-3.5" /> {out ? "Sold out" : "Quick add"}
+          </button>
+          <button
+            onClick={() => setQuick(true)}
+            aria-label="Quick view"
+            className="grid h-8 w-8 place-items-center rounded-full bg-card shadow"
+          >
+            <Eye className="h-4 w-4" />
+          </button>
+          <button
+            onClick={() => {
+              toggleCompare(product.id);
+              toast(compared ? "Removed from compare" : "Added to compare");
+            }}
+            aria-label="Compare"
+            className={cn(
+              "grid h-8 w-8 place-items-center rounded-full shadow",
+              compared ? "bg-gold text-gold-foreground" : "bg-card",
+            )}
+          >
+            <GitCompare className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+      <div className="flex flex-1 flex-col p-4">
+        <Link
+          to="/vendor/$id"
+          params={{ id: product.vendorId }}
+          className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-gold-deep hover:underline"
+        >
+          {vendor?.name} {vendor?.verified && <BadgeCheck className="h-3 w-3" />}
+        </Link>
+        <Link
+          to="/product/$id"
+          params={{ id: product.id }}
+          className="mt-1 line-clamp-1 font-medium text-foreground hover:text-gold-deep"
+        >
+          {product.name}
+        </Link>
+        <div className="mt-1.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+          <Stars value={product.rating} /> {product.rating} ({product.reviews.toLocaleString()})
+        </div>
+        <div className="mt-2 flex items-baseline gap-2">
+          <span className="text-lg font-bold text-foreground">{inr(product.price)}</span>
+          <span className="text-sm text-muted-foreground line-through">{inr(product.mrp)}</span>
+        </div>
+        {layout === "list" && (
+          <p className="mt-2 text-sm text-muted-foreground">{product.description}</p>
+        )}
+        {product.stock > 0 && product.stock < 10 && (
+          <p className="mt-1 text-xs font-medium text-sale">Only {product.stock} left</p>
+        )}
+      </div>
+      <AnimatePresence>
+        {quick && <QuickView product={product} onClose={() => setQuick(false)} />}
+      </AnimatePresence>
+    </motion.article>
+  );
+}
