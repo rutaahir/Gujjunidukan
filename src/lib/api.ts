@@ -27,6 +27,20 @@ import {
   toggleCouponInDb,
   updateVendorStatusInDb,
   updateAdminOrderStatusInDb,
+  updateAdminProductInDb,
+  deleteAdminProductInDb,
+  getAdminOrderDetailsInDb,
+  updateAdminPaymentStatusInDb,
+  createCouponInDb,
+  deleteCouponInDb,
+  updateCustomerStatusInDb,
+  updateCustomerTierInDb,
+  rejectVendorPayoutInDb,
+  updateCategoryCommissionInDb,
+  getDbCategories,
+  createCategoryInDb,
+  updateCategoryInDb,
+  deleteCategoryInDb,
 } from "./marketplace.server";
 import type { CategoryId } from "./data";
 import { COUPONS } from "./pricing";
@@ -198,26 +212,25 @@ export const updateVendorOrderStatusFn = createServerFn({ method: "POST" })
     (data: {
       itemId: string;
       status: "Processing" | "Packed" | "Shipped" | "Delivered" | "Cancelled";
-    }) => data,
+      awbNumber?: string;
+    }) =>
+      z
+        .object({
+          itemId: z.string().min(1),
+          status: z.enum(["Processing", "Packed", "Shipped", "Delivered", "Cancelled"]),
+          awbNumber: z.string().max(100).optional(),
+        })
+        .parse(data),
   )
   .handler(async ({ data }) => {
-    return await updateVendorOrderItemStatus(data.itemId, data.status);
+    return await updateVendorOrderItemStatus(data.itemId, data.status, data.awbNumber);
   });
 
 const createProductSchema = z.object({
   vendorId: z.string().min(1).max(50),
   name: z.string().trim().min(2).max(255),
   description: z.string().trim().max(4000).default(""),
-  category: z.enum([
-    "fashion",
-    "electronics",
-    "home",
-    "beauty",
-    "mobiles",
-    "sports",
-    "toys",
-    "books",
-  ]),
+  category: z.string().trim().min(1).max(50),
   price: z.number().positive(),
   mrp: z.number().positive(),
   stock: z.number().int().min(0).max(100000),
@@ -400,4 +413,174 @@ export const updateAdminOrderStatusFn = createServerFn({ method: "POST" })
   )
   .handler(async ({ data }) => {
     return await updateAdminOrderStatusInDb(data.orderId, data.status);
+  });
+
+export const updateAdminProductFn = createServerFn({ method: "POST" })
+  .validator(
+    (data: {
+      productId: string;
+      name: string;
+      price: number;
+      mrp: number;
+      stock: number;
+      status: "Active" | "Draft" | "Archived";
+    }) =>
+      z
+        .object({
+          productId: z.string().min(1),
+          name: z.string().trim().min(2).max(255),
+          price: z.number().positive(),
+          mrp: z.number().positive(),
+          stock: z.number().int().min(0).max(100000),
+          status: z.enum(["Active", "Draft", "Archived"]),
+        })
+        .parse(data),
+  )
+  .handler(async ({ data }) => {
+    const { productId, ...patch } = data;
+    return await updateAdminProductInDb(productId, patch);
+  });
+
+export const deleteAdminProductFn = createServerFn({ method: "POST" })
+  .validator((productId: string) => z.string().min(1).parse(productId))
+  .handler(async ({ data: productId }) => {
+    return await deleteAdminProductInDb(productId);
+  });
+
+export const getAdminOrderDetailsFn = createServerFn({ method: "GET" })
+  .validator((orderId: string) => z.string().min(1).parse(orderId))
+  .handler(async ({ data: orderId }) => {
+    return await getAdminOrderDetailsInDb(orderId);
+  });
+
+export const updateAdminPaymentStatusFn = createServerFn({ method: "POST" })
+  .validator(
+    (data: { orderId: string; paymentStatus: "Pending" | "Paid" | "Failed" | "Refunded" }) =>
+      z
+        .object({
+          orderId: z.string().min(1),
+          paymentStatus: z.enum(["Pending", "Paid", "Failed", "Refunded"]),
+        })
+        .parse(data),
+  )
+  .handler(async ({ data }) => {
+    return await updateAdminPaymentStatusInDb(data.orderId, data.paymentStatus);
+  });
+
+export const createCouponFn = createServerFn({ method: "POST" })
+  .validator(
+    (data: { code: string; pct: number; minSpend: number; label: string; expiresAt?: string }) =>
+      z
+        .object({
+          code: z.string().trim().min(2).max(50),
+          pct: z.number().int().min(1).max(90),
+          minSpend: z.number().nonnegative(),
+          label: z.string().trim().min(2).max(255),
+          expiresAt: z.string().optional(),
+        })
+        .parse(data),
+  )
+  .handler(async ({ data }) => {
+    return await createCouponInDb(data);
+  });
+
+export const deleteCouponFn = createServerFn({ method: "POST" })
+  .validator((code: string) => z.string().min(1).parse(code))
+  .handler(async ({ data: code }) => {
+    return await deleteCouponInDb(code);
+  });
+
+export const updateCustomerStatusFn = createServerFn({ method: "POST" })
+  .validator((data: { userId: string; status: "active" | "inactive" | "banned" }) =>
+    z
+      .object({
+        userId: z.string().min(1),
+        status: z.enum(["active", "inactive", "banned"]),
+      })
+      .parse(data),
+  )
+  .handler(async ({ data }) => {
+    return await updateCustomerStatusInDb(data.userId, data.status);
+  });
+
+export const updateCustomerTierFn = createServerFn({ method: "POST" })
+  .validator((data: { userId: string; tier: "Standard" | "Silver" | "Gold" | "Platinum" }) =>
+    z
+      .object({
+        userId: z.string().min(1),
+        tier: z.enum(["Standard", "Silver", "Gold", "Platinum"]),
+      })
+      .parse(data),
+  )
+  .handler(async ({ data }) => {
+    return await updateCustomerTierInDb(data.userId, data.tier);
+  });
+
+export const rejectVendorPayoutFn = createServerFn({ method: "POST" })
+  .validator((payoutId: string) => z.string().min(1).parse(payoutId))
+  .handler(async ({ data: payoutId }) => {
+    return await rejectVendorPayoutInDb(payoutId);
+  });
+
+export const updateCategoryCommissionFn = createServerFn({ method: "POST" })
+  .validator((data: { categoryId: string; commissionRate: number }) =>
+    z
+      .object({
+        categoryId: z.string().min(1),
+        commissionRate: z.number().min(0).max(50),
+      })
+      .parse(data),
+  )
+  .handler(async ({ data }) => {
+    return await updateCategoryCommissionInDb(data.categoryId, data.commissionRate);
+  });
+
+export const fetchCategoriesFn = createServerFn({ method: "GET" }).handler(async () => {
+  return await getDbCategories();
+});
+
+export const createCategoryFn = createServerFn({ method: "POST" })
+  .validator(
+    (data: { name: string; image?: string; commissionRate?: number; displayOrder?: number }) =>
+      z
+        .object({
+          name: z.string().trim().min(2).max(100),
+          image: z.string().trim().max(500).optional(),
+          commissionRate: z.number().min(0).max(50).optional(),
+          displayOrder: z.number().int().min(0).max(999).optional(),
+        })
+        .parse(data),
+  )
+  .handler(async ({ data }) => {
+    return await createCategoryInDb(data);
+  });
+
+export const updateCategoryFn = createServerFn({ method: "POST" })
+  .validator(
+    (data: {
+      id: string;
+      name: string;
+      image?: string;
+      commissionRate?: number;
+      displayOrder?: number;
+    }) =>
+      z
+        .object({
+          id: z.string().min(1),
+          name: z.string().trim().min(2).max(100),
+          image: z.string().trim().max(500).optional(),
+          commissionRate: z.number().min(0).max(50).optional(),
+          displayOrder: z.number().int().min(0).max(999).optional(),
+        })
+        .parse(data),
+  )
+  .handler(async ({ data }) => {
+    const { id, ...patch } = data;
+    return await updateCategoryInDb(id, patch);
+  });
+
+export const deleteCategoryFn = createServerFn({ method: "POST" })
+  .validator((id: string) => z.string().min(1).parse(id))
+  .handler(async ({ data: id }) => {
+    return await deleteCategoryInDb(id);
   });

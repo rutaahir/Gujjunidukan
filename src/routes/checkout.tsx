@@ -9,6 +9,7 @@ import { useStore } from "@/lib/store";
 import { useCartGroups } from "@/lib/use-cart";
 import { cn } from "@/lib/utils";
 import { getUserAddressesFn, submitOrderFn } from "@/lib/api";
+import type { AddressRecord } from "@/lib/auth.server";
 
 export const Route = createFileRoute("/checkout")({
   head: () => ({
@@ -52,6 +53,9 @@ function Checkout() {
   });
   const [method, setMethod] = useState<"standard" | "express">("standard");
   const [pay, setPay] = useState<"card" | "upi" | "netbanking" | "cod">("card");
+  const [upiId, setUpiId] = useState("harshil@upi");
+  const [bank, setBank] = useState("HDFC Bank");
+  const [savedAddresses, setSavedAddresses] = useState<AddressRecord[]>([]);
   const [placing, setPlacing] = useState(false);
   const [completed, setCompleted] = useState<CompletedOrderSnapshot | null>(null);
   const t = cartTotals(subtotal, coupon, method);
@@ -60,6 +64,7 @@ function Checkout() {
     if (!user?.id) return;
     getUserAddressesFn({ data: user.id })
       .then((list) => {
+        if (Array.isArray(list)) setSavedAddresses(list);
         const def = list.find((a) => a.isDefault) || list[0];
         if (def) {
           setAddr({
@@ -90,6 +95,10 @@ function Checkout() {
   };
   const place = async () => {
     if (cart.length === 0) return;
+    if (pay === "upi" && !/^[\w.-]+@[\w.-]+$/.test(upiId.trim())) {
+      toast.error("Please enter a valid UPI ID (e.g. name@upi)");
+      return;
+    }
     setPlacing(true);
     const id = "NX-" + Math.floor(10000 + Math.random() * 89999);
     const address = `${addr.line}, ${addr.city}`;
@@ -197,6 +206,7 @@ ${completed.items
 Subtotal:       ${inr(completed.subtotal)}
 Discount:      -${inr(completed.discount)}
 Delivery:       ${completed.shipping ? inr(completed.shipping) : "Free"}
+Incl. GST (18%): ${inr(Math.round((completed.total * 18) / 118))}
 TOTAL AMOUNT:   ${inr(completed.total)}
 =========================================
 Thank you for shopping on Nexora!
@@ -291,6 +301,28 @@ Questions? Contact support@nexora.shop
               {step === 0 && (
                 <div className="grid gap-4 sm:grid-cols-2">
                   <h2 className="font-display text-2xl sm:col-span-2">Delivery address</h2>
+                  {savedAddresses.length > 0 && (
+                    <div className="sm:col-span-2 flex flex-wrap gap-2">
+                      {savedAddresses.map((a) => (
+                        <button
+                          key={a.id}
+                          type="button"
+                          onClick={() =>
+                            setAddr({
+                              name: a.recipientName,
+                              phone: a.phone.replace(/\D/g, "").slice(-10),
+                              line: a.streetAddress,
+                              city: a.city,
+                              pin: a.postalCode,
+                            })
+                          }
+                          className="rounded-full border border-border bg-muted/50 px-3.5 py-1.5 text-xs font-medium hover:border-gold"
+                        >
+                          {a.addressType}: {a.streetAddress}, {a.city}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   {field("name", "Full name")}
                   {field("phone", "Phone")}
                   <div className="sm:col-span-2">{field("line", "Address")}</div>
@@ -377,10 +409,28 @@ Questions? Contact support@nexora.shop
                   )}
                   {pay === "upi" && (
                     <input
-                      defaultValue="harshil@upi"
-                      className="w-full rounded-xl border border-border bg-background px-4 py-3"
+                      value={upiId}
+                      onChange={(e) => setUpiId(e.target.value)}
+                      placeholder="yourname@upi"
+                      className="w-full rounded-xl border border-border bg-background px-4 py-3 text-sm"
                       aria-label="UPI ID"
                     />
+                  )}
+                  {pay === "netbanking" && (
+                    <select
+                      value={bank}
+                      onChange={(e) => setBank(e.target.value)}
+                      className="w-full rounded-xl border border-border bg-background px-4 py-3 text-sm"
+                      aria-label="Select Bank"
+                    >
+                      {["HDFC Bank", "ICICI Bank", "State Bank of India", "Axis Bank", "Kotak Mahindra"].map(
+                        (b) => (
+                          <option key={b} value={b}>
+                            {b}
+                          </option>
+                        ),
+                      )}
+                    </select>
                   )}
                 </div>
               )}

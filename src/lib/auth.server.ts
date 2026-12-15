@@ -93,7 +93,7 @@ export async function registerUser(input: {
   fullName: string;
   phone?: string | undefined;
   role?: "customer" | "vendor" | undefined;
-}): Promise<{ success: boolean; user?: AuthUser; token?: string; error?: string }> {
+}): Promise<{ success: boolean; user?: AuthUser; token?: string; error?: string; dbOffline?: boolean }> {
   try {
     const email = input.email.trim().toLowerCase();
     const existing = await query<UserRow[]>("SELECT id FROM users WHERE email = ? LIMIT 1", [email]);
@@ -151,7 +151,11 @@ export async function registerUser(input: {
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error("[MySQL Auth] registerUser error:", msg);
-    return { success: false, error: "Registration failed. Please check your details." };
+    return {
+      success: false,
+      error: "Database offline — could not reach MySQL.",
+      dbOffline: true,
+    };
   }
 }
 
@@ -161,7 +165,7 @@ export async function registerUser(input: {
 export async function loginUser(input: {
   email: string;
   password: string;
-}): Promise<{ success: boolean; user?: AuthUser; token?: string; error?: string }> {
+}): Promise<{ success: boolean; user?: AuthUser; token?: string; error?: string; dbOffline?: boolean }> {
   try {
     const email = input.email.trim().toLowerCase();
     const rows = await query<UserRow[]>(
@@ -208,7 +212,11 @@ export async function loginUser(input: {
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error("[MySQL Auth] loginUser error:", msg);
-    return { success: false, error: "Login failed. Please try again later." };
+    return {
+      success: false,
+      error: "Database offline — could not reach MySQL.",
+      dbOffline: true,
+    };
   }
 }
 

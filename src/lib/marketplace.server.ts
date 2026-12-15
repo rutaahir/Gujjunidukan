@@ -373,6 +373,7 @@ export interface VendorOrderItem {
   id: string;
   orderId: string;
   customerName: string;
+  customerCity: string;
   productName: string;
   variant: string | null;
   unitPrice: number;
@@ -380,8 +381,23 @@ export interface VendorOrderItem {
   amount: number;
   commission: number;
   payable: number;
+  awbNumber: string | null;
   status: string;
   date: string;
+}
+
+export interface VendorProfileInfo {
+  name: string;
+  tagline: string;
+  story: string;
+  city: string;
+  commissionRate: number;
+}
+
+export interface VendorMonthlyMetric {
+  month: string;
+  revenue: number;
+  orders: number;
 }
 
 export interface VendorProductRecord {
@@ -412,6 +428,8 @@ export async function getVendorDashboardData(vendorId: string): Promise<{
   orders: VendorOrderItem[];
   products: VendorProductRecord[];
   payouts: VendorPayoutRecord[];
+  profile: VendorProfileInfo | null;
+  monthlyAnalytics: VendorMonthlyMetric[];
 }> {
   try {
     // 1. Fetch vendor products with aggregated stock and SKU counts
@@ -455,6 +473,7 @@ export async function getVendorDashboardData(vendorId: string): Promise<{
         oi.id,
         oi.order_id,
         COALESCE(u.full_name, 'Guest Customer') AS customer_name,
+        o.delivery_address,
         oi.product_name,
         oi.variant,
         oi.unit_price,
@@ -462,6 +481,7 @@ export async function getVendorDashboardData(vendorId: string): Promise<{
         (oi.unit_price * oi.quantity) AS amount,
         oi.commission_amount AS commission,
         oi.vendor_payable AS payable,
+        oi.awb_number,
         oi.fulfillment_status AS status,
         DATE_FORMAT(o.created_at, '%Y-%m-%d') AS order_date
        FROM order_items oi
@@ -472,20 +492,26 @@ export async function getVendorDashboardData(vendorId: string): Promise<{
       [vendorId],
     );
 
-    const orders: VendorOrderItem[] = orderRows.map((r) => ({
-      id: String(r["id"]),
-      orderId: r["order_id"],
-      customerName: r["customer_name"],
-      productName: r["product_name"],
-      variant: r["variant"],
-      unitPrice: Number(r["unit_price"]),
-      quantity: Number(r["quantity"]),
-      amount: Number(r["amount"]),
-      commission: Number(r["commission"]),
-      payable: Number(r["payable"]),
-      status: r["status"],
-      date: r["order_date"],
-    }));
+    const orders: VendorOrderItem[] = orderRows.map((r) => {
+      const addr = String(r["delivery_address"] || "");
+      const city = addr.includes(",") ? addr.split(",").pop()!.trim() : addr || "India";
+      return {
+        id: String(r["id"]),
+        orderId: r["order_id"],
+        customerName: r["customer_name"],
+        customerCity: city,
+        productName: r["product_name"],
+        variant: r["variant"],
+        unitPrice: Number(r["unit_price"]),
+        quantity: Number(r["quantity"]),
+        amount: Number(r["amount"]),
+        commission: Number(r["commission"]),
+        payable: Number(r["payable"]),
+        awbNumber: r["awb_number"] ? String(r["awb_number"]) : null,
+        status: r["status"],
+        date: r["order_date"],
+      };
+    });
 
     // 3. Fetch payouts
     const payoutRows = await query<RowDataPacket[]>(
@@ -540,7 +566,45 @@ export async function getVendorDashboardData(vendorId: string): Promise<{
       totalPaidOut,
     };
 
-    return { stats, orders, products, payouts };
+    // 4. Fetch vendor profile
+    const vendorRows = await query<RowDataPacket[]>(
+      `SELECT name, tagline, story, city, commission_rate FROM vendors WHERE id = ? LIMIT 1`,
+      [vendorId],
+    );
+    const profile: VendorProfileInfo | null = vendorRows[0]
+      ? {
+          name: String(vendorRows[0]["name"] || vendorId),
+          tagline: String(vendorRows[0]["tagline"] || ""),
+          story: String(vendorRows[0]["story"] || ""),
+          city: String(vendorRows[0]["city"] || "Ahmedabad"),
+          commissionRate:
+            vendorRows[0]["commission_rate"] != null
+              ? Number(vendorRows[0]["commission_rate"])
+              : 10,
+        }
+      : null;
+
+    // 5. Fetch monthly analytics for this vendor
+    const revRows = await query<RowDataPacket[]>(
+      `SELECT 
+        DATE_FORMAT(o.created_at, '%b') AS month,
+        COALESCE(SUM(oi.unit_price * oi.quantity), 0) AS revenue,
+        COUNT(oi.id) AS orders
+       FROM order_items oi
+       JOIN orders o ON oi.order_id = o.id
+       WHERE oi.vendor_id = ? AND oi.fulfillment_status != 'Cancelled'
+       GROUP BY DATE_FORMAT(o.created_at, '%Y-%m'), DATE_FORMAT(o.created_at, '%b')
+       ORDER BY DATE_FORMAT(o.created_at, '%Y-%m') ASC
+       LIMIT 12`,
+      [vendorId],
+    );
+    const monthlyAnalytics: VendorMonthlyMetric[] = revRows.map((r) => ({
+      month: String(r["month"]),
+      revenue: Number(r["revenue"]),
+      orders: Number(r["orders"]),
+    }));
+
+    return { stats, orders, products, payouts, profile, monthlyAnalytics };
   } catch (error) {
     console.error("[MySQL] getVendorDashboardData error:", error);
     return {
@@ -556,6 +620,8 @@ export async function getVendorDashboardData(vendorId: string): Promise<{
       orders: [],
       products: [],
       payouts: [],
+      profile: null,
+      monthlyAnalytics: [],
     };
   }
 }
@@ -604,11 +670,15 @@ export async function updateVendorProductStatus(
 export async function updateVendorOrderItemStatus(
   itemId: string,
   status: "Processing" | "Packed" | "Shipped" | "Delivered" | "Cancelled",
+  awbNumber?: string | undefined,
 ): Promise<boolean> {
   try {
     await query<ResultSetHeader>(
-      `UPDATE order_items SET fulfillment_status = ? WHERE id = ?`,
-      [status, itemId],
+      `UPDATE order_items
+       SET fulfillment_status = ?,
+           awb_number = COALESCE(?, awb_number)
+       WHERE id = ?`,
+      [status, awbNumber?.trim() || null, itemId],
     );
     return true;
   } catch (error) {
@@ -624,7 +694,7 @@ export async function createVendorProduct(data: {
   vendorId: string;
   name: string;
   description: string;
-  category: CategoryId;
+  category: string;
   price: number;
   mrp: number;
   stock: number;
@@ -787,7 +857,8 @@ export interface AdminCustomerRecord {
   name: string;
   email: string;
   phone: string | null;
-  tier: string;
+  tier: "Standard" | "Silver" | "Gold" | "Platinum";
+  status: "active" | "inactive" | "banned";
   points: number;
   ordersCount: number;
   totalSpent: number;
@@ -821,6 +892,10 @@ export interface AdminOrderRecord {
   total: number;
   commission: number;
   status: string;
+  paymentMethod: string;
+  paymentStatus: string;
+  deliveryAddress: string;
+  itemsCount: number;
   date: string;
 }
 
@@ -830,6 +905,7 @@ export interface AdminProductRecord {
   vendorName: string;
   category: string;
   price: number;
+  mrp?: number;
   stock: number;
   status: string;
   image: string | null;
@@ -841,6 +917,23 @@ export interface AdminCouponRecord {
   min: number;
   label: string;
   active: boolean;
+  expiresAt?: string | null;
+}
+
+export interface AdminCategoryRecord {
+  id: string;
+  name: string;
+  slug: string;
+  image: string | null;
+  commissionRate: number;
+  displayOrder: number;
+  productCount: number;
+}
+
+export interface AdminMonthlyRevenue {
+  month: string;
+  revenue: number;
+  orders: number;
 }
 
 /**
@@ -855,6 +948,8 @@ export async function getAdminConsoleData(): Promise<{
   orders: AdminOrderRecord[];
   products: AdminProductRecord[];
   coupons: AdminCouponRecord[];
+  categories: AdminCategoryRecord[];
+  monthlyRevenue: AdminMonthlyRevenue[];
 }> {
   try {
     // 1. Fetch vendors
@@ -893,13 +988,14 @@ export async function getAdminConsoleData(): Promise<{
         u.email, 
         u.phone, 
         u.tier, 
+        u.status,
         u.points,
         COUNT(o.id) AS orders_count,
         COALESCE(SUM(o.total), 0) AS total_spent
       FROM users u
       LEFT JOIN orders o ON u.id = o.user_id
       WHERE u.role = 'customer'
-      GROUP BY u.id, u.full_name, u.email, u.phone, u.tier, u.points
+      GROUP BY u.id, u.full_name, u.email, u.phone, u.tier, u.status, u.points
       ORDER BY total_spent DESC
     `);
     const customers: AdminCustomerRecord[] = customerRows.map((r) => ({
@@ -907,7 +1003,8 @@ export async function getAdminConsoleData(): Promise<{
       name: r["name"],
       email: r["email"],
       phone: r["phone"] || null,
-      tier: r["tier"],
+      tier: (r["tier"] || "Standard") as AdminCustomerRecord["tier"],
+      status: (r["status"] || "active") as AdminCustomerRecord["status"],
       points: Number(r["points"]),
       ordersCount: Number(r["orders_count"]),
       totalSpent: Number(r["total_spent"]),
@@ -994,14 +1091,18 @@ export async function getAdminConsoleData(): Promise<{
         o.total,
         COALESCE(SUM(oi.commission_amount), 0) AS commission,
         o.status,
+        o.payment_method,
+        o.payment_status,
+        o.delivery_address,
+        COUNT(oi.id) AS items_count,
         DATE_FORMAT(o.created_at, '%Y-%m-%d') AS order_date
       FROM orders o
       LEFT JOIN users u ON o.user_id = u.id
       LEFT JOIN order_items oi ON o.id = oi.order_id
       LEFT JOIN products p ON oi.product_id = p.id
-      GROUP BY o.id, u.full_name, o.total, o.status, o.created_at
+      GROUP BY o.id, u.full_name, o.total, o.status, o.payment_method, o.payment_status, o.delivery_address, o.created_at
       ORDER BY o.created_at DESC
-      LIMIT 50
+      LIMIT 100
     `);
     const orders: AdminOrderRecord[] = orderRows.map((r) => ({
       id: String(r["id"]),
@@ -1011,6 +1112,10 @@ export async function getAdminConsoleData(): Promise<{
       total: Number(r["total"]),
       commission: Number(r["commission"]),
       status: String(r["status"]),
+      paymentMethod: String(r["payment_method"] || "card"),
+      paymentStatus: String(r["payment_status"] || "Paid"),
+      deliveryAddress: String(r["delivery_address"] || ""),
+      itemsCount: Number(r["items_count"]) || 1,
       date: String(r["order_date"]),
     }));
 
@@ -1022,6 +1127,7 @@ export async function getAdminConsoleData(): Promise<{
         COALESCE(v.name, p.vendor_id) AS vendor_name,
         p.category_id AS category,
         COALESCE(MIN(s.price), 0) AS price,
+        COALESCE(MAX(s.mrp), 0) AS mrp,
         COALESCE(SUM(s.stock_quantity), 0) AS stock,
         p.status,
         MIN(s.image) AS image
@@ -1030,7 +1136,7 @@ export async function getAdminConsoleData(): Promise<{
       LEFT JOIN product_skus s ON p.id = s.product_id
       GROUP BY p.id, p.name, v.name, p.vendor_id, p.category_id, p.status
       ORDER BY p.created_at DESC
-      LIMIT 100
+      LIMIT 200
     `);
     const products: AdminProductRecord[] = prodRows.map((r) => ({
       id: String(r["id"]),
@@ -1038,6 +1144,7 @@ export async function getAdminConsoleData(): Promise<{
       vendorName: String(r["vendor_name"]),
       category: String(r["category"]),
       price: Number(r["price"]),
+      mrp: Number(r["mrp"]),
       stock: Number(r["stock"]),
       status: String(r["status"]),
       image: r["image"] ? String(r["image"]) : null,
@@ -1045,7 +1152,9 @@ export async function getAdminConsoleData(): Promise<{
 
     // 8. Fetch coupons
     const couponRows = await query<RowDataPacket[]>(`
-      SELECT code, pct, min_spend, label, is_active FROM coupons ORDER BY code ASC
+      SELECT code, pct, min_spend, label, is_active, DATE_FORMAT(expires_at, '%Y-%m-%d') AS expires_at
+      FROM coupons
+      ORDER BY code ASC
     `);
     const coupons: AdminCouponRecord[] = couponRows.map((r) => ({
       code: String(r["code"]),
@@ -1053,9 +1162,57 @@ export async function getAdminConsoleData(): Promise<{
       min: Number(r["min_spend"]),
       label: String(r["label"]),
       active: r["is_active"] === 1,
+      expiresAt: r["expires_at"] ? String(r["expires_at"]) : null,
     }));
 
-    return { stats, vendors, customers, sellerApps, payouts, orders, products, coupons };
+    // 9. Fetch categories with product counts
+    const catRows = await query<RowDataPacket[]>(`
+      SELECT c.id, c.name, c.slug, c.image, c.commission_rate, c.display_order, COUNT(p.id) AS product_count
+      FROM categories c
+      LEFT JOIN products p ON c.id = p.category_id
+      GROUP BY c.id, c.name, c.slug, c.image, c.commission_rate, c.display_order
+      ORDER BY c.display_order ASC, c.name ASC
+    `);
+    const categories: AdminCategoryRecord[] = catRows.map((r) => ({
+      id: String(r["id"]),
+      name: String(r["name"]),
+      slug: String(r["slug"] || r["id"]),
+      image: r["image"] ? String(r["image"]) : null,
+      commissionRate: Number(r["commission_rate"]) || 10,
+      displayOrder: Number(r["display_order"]) || 0,
+      productCount: Number(r["product_count"]) || 0,
+    }));
+
+    // 10. Fetch monthly revenue analytics
+    const revRows = await query<RowDataPacket[]>(`
+      SELECT 
+        DATE_FORMAT(created_at, '%b') AS month,
+        COALESCE(SUM(total), 0) AS revenue,
+        COUNT(*) AS orders
+      FROM orders
+      WHERE status != 'Cancelled'
+      GROUP BY DATE_FORMAT(created_at, '%Y-%m'), DATE_FORMAT(created_at, '%b')
+      ORDER BY DATE_FORMAT(created_at, '%Y-%m') ASC
+      LIMIT 12
+    `);
+    const monthlyRevenue: AdminMonthlyRevenue[] = revRows.map((r) => ({
+      month: String(r["month"]),
+      revenue: Number(r["revenue"]),
+      orders: Number(r["orders"]),
+    }));
+
+    return {
+      stats,
+      vendors,
+      customers,
+      sellerApps,
+      payouts,
+      orders,
+      products,
+      coupons,
+      categories,
+      monthlyRevenue,
+    };
   } catch (error) {
     console.error("[MySQL] getAdminConsoleData error:", error);
     return {
@@ -1075,6 +1232,8 @@ export async function getAdminConsoleData(): Promise<{
       orders: [],
       products: [],
       coupons: [],
+      categories: [],
+      monthlyRevenue: [],
     };
   }
 }
@@ -1523,5 +1682,351 @@ export async function updateAdminOrderStatusInDb(
   } catch (error) {
     console.error("[MySQL] updateAdminOrderStatusInDb error:", error);
     return false;
+  }
+}
+
+/**
+ * Admin action: Update product name, price, MRP, stock, and status
+ */
+export async function updateAdminProductInDb(
+  productId: string,
+  data: { name: string; price: number; mrp: number; stock: number; status: "Active" | "Draft" | "Archived" },
+): Promise<boolean> {
+  try {
+    await query<ResultSetHeader>(
+      `UPDATE products SET name = ?, status = ? WHERE id = ?`,
+      [data.name.trim(), data.status, productId],
+    );
+    await query<ResultSetHeader>(
+      `UPDATE product_skus SET price = ?, mrp = ?, stock_quantity = ? WHERE product_id = ?`,
+      [data.price, data.mrp, data.stock, productId],
+    );
+    return true;
+  } catch (error) {
+    console.error("[MySQL] updateAdminProductInDb error:", error);
+    return false;
+  }
+}
+
+/**
+ * Admin action: Delete or archive a product in MySQL
+ */
+export async function deleteAdminProductInDb(productId: string): Promise<boolean> {
+  try {
+    const res = await query<ResultSetHeader>(`DELETE FROM products WHERE id = ?`, [productId]);
+    return res.affectedRows > 0;
+  } catch {
+    // If referenced by order_items FK, archive it instead
+    try {
+      const res = await query<ResultSetHeader>(
+        `UPDATE products SET status = 'Archived' WHERE id = ?`,
+        [productId],
+      );
+      return res.affectedRows > 0;
+    } catch (error) {
+      console.error("[MySQL] deleteAdminProductInDb error:", error);
+      return false;
+    }
+  }
+}
+
+export interface AdminOrderItemDetail {
+  id: number;
+  productName: string;
+  vendorName: string;
+  variant: string | null;
+  unitPrice: number;
+  quantity: number;
+  commissionAmount: number;
+  vendorPayable: number;
+  fulfillmentStatus: string;
+}
+
+/**
+ * Admin action: Fetch line-item breakdown for an order
+ */
+export async function getAdminOrderDetailsInDb(orderId: string): Promise<AdminOrderItemDetail[]> {
+  try {
+    const rows = await query<RowDataPacket[]>(
+      `SELECT 
+        oi.id,
+        oi.product_name,
+        COALESCE(v.name, oi.vendor_id) AS vendor_name,
+        oi.variant,
+        oi.unit_price,
+        oi.quantity,
+        oi.commission_amount,
+        oi.vendor_payable,
+        oi.fulfillment_status
+       FROM order_items oi
+       LEFT JOIN vendors v ON oi.vendor_id = v.id
+       WHERE oi.order_id = ?`,
+      [orderId],
+    );
+    return rows.map((r) => ({
+      id: Number(r["id"]),
+      productName: String(r["product_name"]),
+      vendorName: String(r["vendor_name"]),
+      variant: r["variant"] ? String(r["variant"]) : null,
+      unitPrice: Number(r["unit_price"]),
+      quantity: Number(r["quantity"]),
+      commissionAmount: Number(r["commission_amount"]),
+      vendorPayable: Number(r["vendor_payable"]),
+      fulfillmentStatus: String(r["fulfillment_status"]),
+    }));
+  } catch (error) {
+    console.error("[MySQL] getAdminOrderDetailsInDb error:", error);
+    return [];
+  }
+}
+
+/**
+ * Admin action: Update order payment status ('Pending' | 'Paid' | 'Failed' | 'Refunded')
+ */
+export async function updateAdminPaymentStatusInDb(
+  orderId: string,
+  paymentStatus: "Pending" | "Paid" | "Failed" | "Refunded",
+): Promise<boolean> {
+  try {
+    const res = await query<ResultSetHeader>(
+      `UPDATE orders SET payment_status = ? WHERE id = ?`,
+      [paymentStatus, orderId],
+    );
+    return res.affectedRows > 0;
+  } catch (error) {
+    console.error("[MySQL] updateAdminPaymentStatusInDb error:", error);
+    return false;
+  }
+}
+
+/**
+ * Admin action: Create a promotional coupon in MySQL
+ */
+export async function createCouponInDb(data: {
+  code: string;
+  pct: number;
+  minSpend: number;
+  label: string;
+  expiresAt?: string | undefined;
+}): Promise<{ success: boolean; error?: string }> {
+  try {
+    const code = data.code.trim().toUpperCase();
+    await query<ResultSetHeader>(
+      `INSERT INTO coupons (code, pct, min_spend, label, is_active, expires_at)
+       VALUES (?, ?, ?, ?, 1, ?)
+       ON DUPLICATE KEY UPDATE pct = VALUES(pct), min_spend = VALUES(min_spend), label = VALUES(label), is_active = 1, expires_at = VALUES(expires_at)`,
+      [code, data.pct, data.minSpend, data.label.trim(), data.expiresAt || null],
+    );
+    return { success: true };
+  } catch (error) {
+    console.error("[MySQL] createCouponInDb error:", error);
+    return { success: false, error: (error as Error).message };
+  }
+}
+
+/**
+ * Admin action: Delete a coupon from MySQL
+ */
+export async function deleteCouponInDb(code: string): Promise<boolean> {
+  try {
+    const res = await query<ResultSetHeader>(`DELETE FROM coupons WHERE code = ?`, [
+      code.trim().toUpperCase(),
+    ]);
+    return res.affectedRows > 0;
+  } catch (error) {
+    console.error("[MySQL] deleteCouponInDb error:", error);
+    return false;
+  }
+}
+
+/**
+ * Admin action: Ban or activate a customer account
+ */
+export async function updateCustomerStatusInDb(
+  userId: string,
+  status: "active" | "inactive" | "banned",
+): Promise<boolean> {
+  try {
+    const res = await query<ResultSetHeader>(
+      `UPDATE users SET status = ? WHERE id = ? AND role = 'customer'`,
+      [status, userId],
+    );
+    return res.affectedRows > 0;
+  } catch (error) {
+    console.error("[MySQL] updateCustomerStatusInDb error:", error);
+    return false;
+  }
+}
+
+/**
+ * Admin action: Update customer loyalty tier
+ */
+export async function updateCustomerTierInDb(
+  userId: string,
+  tier: "Standard" | "Silver" | "Gold" | "Platinum",
+): Promise<boolean> {
+  try {
+    const res = await query<ResultSetHeader>(
+      `UPDATE users SET tier = ? WHERE id = ? AND role = 'customer'`,
+      [tier, userId],
+    );
+    return res.affectedRows > 0;
+  } catch (error) {
+    console.error("[MySQL] updateCustomerTierInDb error:", error);
+    return false;
+  }
+}
+
+/**
+ * Admin action: Reject a vendor payout request
+ */
+export async function rejectVendorPayoutInDb(payoutId: string): Promise<boolean> {
+  try {
+    const res = await query<ResultSetHeader>(
+      `UPDATE vendor_payouts SET status = 'Rejected' WHERE id = ? AND status = 'Requested'`,
+      [payoutId],
+    );
+    return res.affectedRows > 0;
+  } catch (error) {
+    console.error("[MySQL] rejectVendorPayoutInDb error:", error);
+    return false;
+  }
+}
+
+/**
+ * Admin action: Update category commission rate in MySQL
+ */
+export async function updateCategoryCommissionInDb(
+  categoryId: string,
+  commissionRate: number,
+): Promise<boolean> {
+  try {
+    const res = await query<ResultSetHeader>(
+      `UPDATE categories SET commission_rate = ? WHERE id = ?`,
+      [commissionRate, categoryId],
+    );
+    return res.affectedRows > 0;
+  } catch (error) {
+    console.error("[MySQL] updateCategoryCommissionInDb error:", error);
+    return false;
+  }
+}
+
+/**
+ * Fetch all categories from MySQL
+ */
+export async function getDbCategories(): Promise<AdminCategoryRecord[]> {
+  try {
+    const rows = await query<RowDataPacket[]>(`
+      SELECT c.id, c.name, c.slug, c.image, c.commission_rate, c.display_order, COUNT(p.id) AS product_count
+      FROM categories c
+      LEFT JOIN products p ON c.id = p.category_id
+      GROUP BY c.id, c.name, c.slug, c.image, c.commission_rate, c.display_order
+      ORDER BY c.display_order ASC, c.name ASC
+    `);
+    return rows.map((r) => ({
+      id: String(r["id"]),
+      name: String(r["name"]),
+      slug: String(r["slug"] || r["id"]),
+      image: r["image"] ? String(r["image"]) : null,
+      commissionRate: Number(r["commission_rate"]) || 10,
+      displayOrder: Number(r["display_order"]) || 0,
+      productCount: Number(r["product_count"]) || 0,
+    }));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Create a new category in MySQL
+ */
+export async function createCategoryInDb(data: {
+  name: string;
+  image?: string | undefined;
+  commissionRate?: number | undefined;
+  displayOrder?: number | undefined;
+}): Promise<{ success: boolean; category?: AdminCategoryRecord; error?: string }> {
+  try {
+    const cleanName = data.name.trim();
+    const slug = cleanName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/(^-|-$)/g, "");
+    const id = slug || `cat-${Date.now().toString(36)}`;
+    const rawImg = data.image?.trim() || "";
+    const image = rawImg.length > 500 ? "" : rawImg || "/src/assets/p/watch.jpg";
+    const commissionRate = data.commissionRate ?? 10;
+    const displayOrder = data.displayOrder ?? 0;
+
+    await query<ResultSetHeader>(
+      `INSERT INTO categories (id, name, slug, image, commission_rate, display_order)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [id, cleanName, id, image, commissionRate, displayOrder],
+    );
+    return {
+      success: true,
+      category: {
+        id,
+        name: cleanName,
+        slug: id,
+        image,
+        commissionRate,
+        displayOrder,
+        productCount: 0,
+      },
+    };
+  } catch (error) {
+    console.error("[MySQL] createCategoryInDb error:", error);
+    return { success: false, error: (error as Error).message };
+  }
+}
+
+/**
+ * Update a category in MySQL
+ */
+export async function updateCategoryInDb(
+  id: string,
+  data: { name: string; image?: string | undefined; commissionRate?: number | undefined; displayOrder?: number | undefined },
+): Promise<boolean> {
+  try {
+    const rawImg = data.image?.trim();
+    const image = rawImg && rawImg.length <= 500 ? rawImg : null;
+    const res = await query<ResultSetHeader>(
+      `UPDATE categories
+       SET name = ?,
+           image = COALESCE(?, image),
+           commission_rate = COALESCE(?, commission_rate),
+           display_order = COALESCE(?, display_order)
+       WHERE id = ?`,
+      [data.name.trim(), image, data.commissionRate ?? null, data.displayOrder ?? null, id],
+    );
+    return res.affectedRows > 0;
+  } catch (error) {
+    console.error("[MySQL] updateCategoryInDb error:", error);
+    return false;
+  }
+}
+
+/**
+ * Delete a category from MySQL (blocked if products still reference it)
+ */
+export async function deleteCategoryInDb(id: string): Promise<{ success: boolean; error?: string }> {
+  try {
+    const res = await query<ResultSetHeader>(`DELETE FROM categories WHERE id = ?`, [id]);
+    if (res.affectedRows === 0) {
+      return { success: false, error: "Category not found" };
+    }
+    return { success: true };
+  } catch (error) {
+    const msg = (error as Error).message;
+    if (msg.toLowerCase().includes("foreign key") || msg.toLowerCase().includes("constraint")) {
+      return {
+        success: false,
+        error: "Cannot delete this category because products are still assigned to it. Reassign or remove those products first.",
+      };
+    }
+    console.error("[MySQL] deleteCategoryInDb error:", error);
+    return { success: false, error: msg };
   }
 }

@@ -18,7 +18,7 @@ import { Footer } from "@/components/shop/Footer";
 import { CartDrawer } from "@/components/shop/CartDrawer";
 import { AuthModal } from "@/components/shop/AuthModal";
 import { useStore } from "@/lib/store";
-import { fetchProductsFn, fetchVendorsFn } from "@/lib/api";
+import { fetchCategoriesFn, fetchProductsFn, fetchVendorsFn } from "@/lib/api";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
@@ -145,9 +145,21 @@ function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   useEffect(() => {
     void useStore.persist.rehydrate();
-    Promise.all([fetchProductsFn(), fetchVendorsFn()])
-      .then(([prods, vends]) => {
+    Promise.all([fetchProductsFn(), fetchVendorsFn(), fetchCategoriesFn()])
+      .then(([prods, vends, cats]) => {
         useStore.getState().setCatalog(prods, vends);
+        if (cats.length > 0) {
+          useStore.getState().setCatalogCategories(
+            cats.map((c) => ({
+              id: c.id,
+              name: c.name,
+              image: c.image || "/src/assets/p/watch.jpg",
+              commissionRate: c.commissionRate,
+              displayOrder: c.displayOrder,
+              productCount: c.productCount,
+            })),
+          );
+        }
       })
       .catch(() => {});
   }, []);

@@ -19,6 +19,8 @@ import {
   Trash2,
   Upload,
   Sparkles,
+  Pencil,
+  X,
 } from "lucide-react";
 import { useEffect, useState, useTransition } from "react";
 import {
@@ -48,17 +50,24 @@ import {
   requestVendorPayoutFn,
   updateVendorProfileFn,
   fetchProductsFn,
+  updateAdminProductFn,
+  deleteAdminProductFn,
+  fetchCategoriesFn,
+  createCategoryFn,
+  updateCategoryFn,
+  deleteCategoryFn,
 } from "@/lib/api";
 import type {
   VendorStats,
   VendorOrderItem,
   VendorProductRecord,
   VendorPayoutRecord,
+  VendorMonthlyMetric,
 } from "@/lib/marketplace.server";
 
 const items = [
   ["overview", LayoutDashboard, "Overview"],
-  ["products", Package, "My Products"],
+  ["products", Package, "Catalog & Categories"],
   ["add", PackagePlus, "Add Product"],
   ["inventory", Boxes, "Inventory"],
   ["orders", ShoppingCart, "Orders"],
@@ -116,10 +125,37 @@ function VendorDash() {
   const [products, setProducts] = useState<VendorProductRecord[]>([]);
   const [orders, setOrders] = useState<VendorOrderItem[]>([]);
   const [payouts, setPayouts] = useState<VendorPayoutRecord[]>([]);
+  const [monthlyAnalytics, setMonthlyAnalytics] = useState<VendorMonthlyMetric[]>([]);
+  const [commissionRate, setCommissionRate] = useState(10);
   const [loading, setLoading] = useState(true);
   const [isPending, startTransition] = useTransition();
 
   const [q, setQ] = useState("");
+  const [catalogSubTab, setCatalogSubTab] = useState<"products" | "categories">("products");
+  const catalogCategories = useStore((s) => s.catalogCategories);
+  const [catModal, setCatModal] = useState<{
+    mode: "add" | "edit";
+    id?: string;
+    name: string;
+    image: string;
+  } | null>(null);
+  const [lowStockOnly, setLowStockOnly] = useState(false);
+  const [editProd, setEditProd] = useState<{
+    id: string;
+    name: string;
+    price: string;
+    mrp: string;
+    stock: string;
+    status: "Active" | "Draft" | "Archived";
+  } | null>(null);
+  const [orderSearch, setOrderSearch] = useState("");
+  const [orderStatusFilter, setOrderStatusFilter] = useState("all");
+  const [awbDrafts, setAwbDrafts] = useState<Record<string, string>>({});
+  const [prefs, setPrefs] = useState<Record<string, boolean>>({
+    emailOrders: true,
+    lowStock: true,
+    weeklyPayout: true,
+  });
   const [form, setForm] = useState({
     name: "",
     description: "",
@@ -150,6 +186,16 @@ function VendorDash() {
         setProducts(data.products);
         setOrders(data.orders);
         setPayouts(data.payouts);
+        if (data.monthlyAnalytics) setMonthlyAnalytics(data.monthlyAnalytics);
+        if (data.profile) {
+          setStoreProfile({
+            name: data.profile.name,
+            tagline: data.profile.tagline,
+            story: data.profile.story,
+            city: data.profile.city,
+          });
+          setCommissionRate(data.profile.commissionRate);
+        }
       }
     } catch (err) {
       console.error("Failed to load vendor data from MySQL:", err);
@@ -161,6 +207,12 @@ function VendorDash() {
 
   useEffect(() => {
     void loadDashboardData();
+    try {
+      const saved = localStorage.getItem(`nexora-vendor-prefs-${vendorId}`);
+      if (saved) setPrefs(JSON.parse(saved) as Record<string, boolean>);
+    } catch {
+      // ignore storage error
+    }
   }, [vendorId]);
 
   const handleStockChange = async (productId: string, newStock: number) => {
@@ -199,14 +251,22 @@ function VendorDash() {
   const handleOrderStatus = async (
     itemId: string,
     status: "Processing" | "Packed" | "Shipped" | "Delivered" | "Cancelled",
+    awbNumber?: string,
   ) => {
     setOrders((prev) =>
-      prev.map((o) => (o.id === itemId ? { ...o, status } : o)),
+      prev.map((o) =>
+        o.id === itemId
+          ? { ...o, status, ...(awbNumber ? { awbNumber } : {}) }
+          : o,
+      ),
     );
     try {
-      const ok = await updateVendorOrderStatusFn({ data: { itemId, status } });
+      const ok = await updateVendorOrderStatusFn({
+        data: { itemId, status, ...(awbNumber ? { awbNumber } : {}) },
+      });
       if (ok) {
         toast.success(`Order item status set to ${status}`);
+        await loadDashboardData();
       }
     } catch {
       toast.error("Error updating order fulfillment status");
@@ -360,9 +420,11 @@ function VendorDash() {
     }
   };
 
+  const chartData = monthlyAnalytics.length > 0 ? monthlyAnalytics : salesSeries;
+
   const chart = (
     <ResponsiveContainer width="100%" height={260}>
-      <AreaChart data={salesSeries}>
+      <AreaChart data={chartData}>
         <defs>
           <linearGradient id="gr" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0" stopColor="var(--gold)" stopOpacity={0.5} />
@@ -469,27 +531,40 @@ function VendorDash() {
 
           <div className="grid gap-6 xl:grid-cols-[2fr_1fr]">
             <Panel title="Revenue Analytics">{chart}</Panel>
-            <Panel title="Funnel & Conversion">
+            <Panel title="Fulfillment Funnel">
               <div className="space-y-4">
-                {[
-                  ["Store impressions", 100],
-                  ["Product views", 68],
-                  ["Added to cart", 24],
-                  ["Orders completed", 9.2],
-                ].map(([l, v]) => (
-                  <div key={l as string}>
-                    <div className="flex justify-between text-sm">
-                      <span>{l as string}</span>
-                      <b>{v}%</b>
+                {(() => {
+                  const total = Math.max(1, orders.length);
+                  const activeOrShipped = orders.filter(
+                    (o) => o.status === "Packed" || o.status === "Shipped" || o.status === "Delivered",
+                  ).length;
+                  const delivered = orders.filter((o) => o.status === "Delivered").length;
+                  const rows: [string, number][] = [
+                    ["Orders received", orders.length > 0 ? 100 : 0],
+                    ["Packed & shipped", orders.length > 0 ? Math.round((activeOrShipped / total) * 100) : 0],
+                    ["Delivered", orders.length > 0 ? Math.round((delivered / total) * 100) : 0],
+                    [
+                      "In-stock catalog",
+                      products.length > 0
+                        ? Math.round((products.filter((p) => p.stock > 0).length / products.length) * 100)
+                        : 0,
+                    ],
+                  ];
+                  return rows.map(([l, v]) => (
+                    <div key={l}>
+                      <div className="flex justify-between text-sm">
+                        <span>{l}</span>
+                        <b>{v}%</b>
+                      </div>
+                      <div className="mt-1 h-2 rounded-full bg-muted">
+                        <div
+                          className="h-full rounded-full bg-gold-gradient"
+                          style={{ width: `${v}%` }}
+                        />
+                      </div>
                     </div>
-                    <div className="mt-1 h-2 rounded-full bg-muted">
-                      <div
-                        className="h-full rounded-full bg-gold-gradient"
-                        style={{ width: `${v}%` }}
-                      />
-                    </div>
-                  </div>
-                ))}
+                  ));
+                })()}
               </div>
             </Panel>
           </div>
@@ -546,16 +621,152 @@ function VendorDash() {
         </div>
       )}
 
-      {(tab === "products" || tab === "inventory") && (
+      {tab === "products" && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="inline-flex rounded-full border border-border bg-card p-1 shadow-sm">
+            {(
+              [
+                ["products", "Products"],
+                ["categories", "Categories"],
+              ] as const
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setCatalogSubTab(k)}
+                className={cn(
+                  "rounded-full px-5 py-2 text-xs font-semibold transition",
+                  catalogSubTab === k
+                    ? "bg-navy text-pearl shadow-sm"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {catalogSubTab === "products" ? (
+            <button
+              type="button"
+              onClick={() => setTab("add")}
+              className="inline-flex items-center gap-2 rounded-full bg-gold-gradient px-5 py-2 text-xs font-bold text-navy shadow-gold"
+            >
+              <Plus className="h-4 w-4" />
+              Add Product
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setCatModal({ mode: "add", name: "", image: img.watch })}
+              className="inline-flex items-center gap-2 rounded-full bg-gold-gradient px-5 py-2 text-xs font-bold text-navy shadow-gold"
+            >
+              <Plus className="h-4 w-4" />
+              Add Category
+            </button>
+          )}
+        </div>
+      )}
+
+      {tab === "products" && catalogSubTab === "categories" && (
+        <Panel title="Store Categories">
+          <div className="overflow-x-auto">
+            <table className={tableCls}>
+              <thead>
+                <tr>
+                  <th>Category</th>
+                  <th>Slug / ID</th>
+                  <th>Products</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {catalogCategories.map((cat) => (
+                  <tr key={cat.id}>
+                    <td className="flex items-center gap-3">
+                      {cat.image && (
+                        <img
+                          src={cat.image}
+                          alt=""
+                          className="h-9 w-9 rounded-lg bg-muted object-cover"
+                        />
+                      )}
+                      <span className="font-semibold">{cat.name}</span>
+                    </td>
+                    <td className="font-mono text-xs text-muted-foreground">{cat.id}</td>
+                    <td>{cat.productCount ?? 0}</td>
+                    <td>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCatModal({
+                              mode: "edit",
+                              id: cat.id,
+                              name: cat.name,
+                              image: cat.image || img.watch,
+                            })
+                          }
+                          aria-label="Edit category"
+                          className="rounded-lg border border-border p-1.5 hover:border-gold"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const res = await deleteCategoryFn({ data: cat.id });
+                            if (res.success) {
+                              useStore
+                                .getState()
+                                .setCatalogCategories(
+                                  catalogCategories.filter((x) => x.id !== cat.id),
+                                );
+                              toast.success(`Removed category "${cat.name}"`);
+                            } else {
+                              toast.error(res.error || "Could not remove category");
+                            }
+                          }}
+                          aria-label="Remove category"
+                          className="rounded-lg border border-border p-1.5 text-sale hover:bg-sale/10"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Panel>
+      )}
+
+      {((tab === "products" && catalogSubTab === "products") || tab === "inventory") && (
         <Panel
           title={tab === "products" ? "Catalog Management" : "Real-Time Inventory"}
           action={
-            <input
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder="Search products…"
-              className="rounded-full border border-border bg-background px-4 py-2 text-sm"
-            />
+            <div className="flex flex-wrap items-center gap-2">
+              {tab === "inventory" && (
+                <button
+                  type="button"
+                  onClick={() => setLowStockOnly((v) => !v)}
+                  className={cn(
+                    "rounded-full border px-3.5 py-1.5 text-xs font-semibold transition",
+                    lowStockOnly
+                      ? "border-amber-500 bg-amber-500/15 text-amber-600"
+                      : "border-border bg-background",
+                  )}
+                >
+                  Low Stock (&lt;10)
+                </button>
+              )}
+              <input
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder="Search products…"
+                className="rounded-full border border-border bg-background px-4 py-2 text-sm"
+              />
+            </div>
           }
         >
           <div className="overflow-x-auto">
@@ -572,7 +783,11 @@ function VendorDash() {
               </thead>
               <tbody>
                 {products
-                  .filter((p) => p.name.toLowerCase().includes(q.toLowerCase()))
+                  .filter(
+                    (p) =>
+                      p.name.toLowerCase().includes(q.toLowerCase()) &&
+                      (!lowStockOnly || tab !== "inventory" || p.stock < 10),
+                  )
                   .map((p) => (
                     <tr key={p.id}>
                       <td className="font-medium">
@@ -628,9 +843,46 @@ function VendorDash() {
                         </button>
                       </td>
                       <td>
-                        <span className="text-xs text-muted-foreground">
-                          {p.skuCount || 1} SKU(s)
-                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditProd({
+                                id: p.id,
+                                name: p.name,
+                                price: String(p.price),
+                                mrp: String(p.mrp || p.price),
+                                stock: String(p.stock),
+                                status:
+                                  p.status === "Draft" || p.status === "Archived"
+                                    ? p.status
+                                    : "Active",
+                              })
+                            }
+                            aria-label="Edit product"
+                            className="rounded-lg border border-border p-1.5 hover:border-gold"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const ok = await deleteAdminProductFn({ data: p.id });
+                              setProducts((prev) => prev.filter((x) => x.id !== p.id));
+                              if (ok) {
+                                const fresh = await fetchProductsFn().catch(() => []);
+                                useStore.getState().setCatalog(fresh);
+                                toast.success(`Removed "${p.name}"`);
+                              } else {
+                                toast.info(`Removed "${p.name}" locally`);
+                              }
+                            }}
+                            aria-label="Delete product"
+                            className="rounded-lg border border-border p-1.5 text-sale hover:bg-sale/10"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -671,13 +923,11 @@ function VendorDash() {
                     onChange={(e) => setForm({ ...form, category: e.target.value as CategoryId })}
                     className="w-full rounded-xl border border-border bg-background px-4 py-3 text-sm capitalize"
                   >
-                    {["electronics", "fashion", "home", "beauty", "mobiles", "sports", "toys", "books"].map(
-                      (c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ),
-                    )}
+                    {catalogCategories.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
                   </select>
                 </label>
                 <In
@@ -745,11 +995,17 @@ function VendorDash() {
                     </b>
                   </span>
                   <span>
-                    Platform Fee (10%): <b>{inr(Math.round(Number(form.price) * 0.1))}</b>
+                    Platform Fee ({commissionRate}%):{" "}
+                    <b>{inr(Math.round((Number(form.price) * commissionRate) / 100))}</b>
                   </span>
                   <span>
                     Your Net / Unit:{" "}
-                    <b className="text-emerald-600">{inr(Math.round(Number(form.price) * 0.9))}</b>
+                    <b className="text-emerald-600">
+                      {inr(
+                        Number(form.price) -
+                          Math.round((Number(form.price) * commissionRate) / 100),
+                      )}
+                    </b>
                   </span>
                 </div>
               )}
@@ -1041,6 +1297,26 @@ function VendorDash() {
 
       {tab === "orders" && (
         <Panel title="Customer Orders (MySQL `order_items`)">
+          <div className="mb-4 flex flex-wrap items-center gap-3">
+            <input
+              value={orderSearch}
+              onChange={(e) => setOrderSearch(e.target.value)}
+              placeholder="Search order ref, customer, or product..."
+              className="flex-1 min-w-[200px] max-w-sm rounded-xl border border-border bg-background px-4 py-2 text-xs"
+            />
+            <select
+              value={orderStatusFilter}
+              onChange={(e) => setOrderStatusFilter(e.target.value)}
+              className="rounded-xl border border-border bg-background px-3 py-2 text-xs font-medium"
+            >
+              <option value="all">All Statuses</option>
+              {["Processing", "Packed", "Shipped", "Delivered", "Cancelled"].map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+          </div>
           {orders.length ? (
             <div className="overflow-x-auto">
               <table className={tableCls}>
@@ -1051,40 +1327,88 @@ function VendorDash() {
                     <th>Product</th>
                     <th>Qty</th>
                     <th>Total</th>
+                    <th>AWB Tracking</th>
                     <th>Fulfillment Status</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {orders.map((o) => (
-                    <tr key={o.id}>
-                      <td className="font-medium text-xs">{o.orderId}</td>
-                      <td>{o.customerName}</td>
-                      <td>
-                        <span className="font-medium line-clamp-1">{o.productName}</span>
-                        {o.variant ? <span className="text-xs text-muted-foreground">({o.variant})</span> : null}
-                      </td>
-                      <td>{o.quantity}</td>
-                      <td className="font-semibold">{inr(o.amount)}</td>
-                      <td>
-                        <select
-                          value={o.status}
-                          onChange={(e) =>
-                            handleOrderStatus(
-                              o.id,
-                              e.target.value as "Processing" | "Packed" | "Shipped" | "Delivered" | "Cancelled",
-                            )
-                          }
-                          className="rounded-full border border-border bg-background px-3 py-1 text-xs font-medium"
-                        >
-                          {["Processing", "Packed", "Shipped", "Delivered", "Cancelled"].map((s) => (
-                            <option key={s} value={s}>
-                              {s}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                    </tr>
-                  ))}
+                  {orders
+                    .filter(
+                      (o) =>
+                        (orderStatusFilter === "all" || o.status === orderStatusFilter) &&
+                        (!orderSearch.trim() ||
+                          (o.orderId + " " + o.customerName + " " + o.productName)
+                            .toLowerCase()
+                            .includes(orderSearch.toLowerCase())),
+                    )
+                    .map((o) => (
+                      <tr key={o.id}>
+                        <td className="font-mono text-xs font-medium">{o.orderId}</td>
+                        <td>
+                          <p className="font-medium">{o.customerName}</p>
+                          <p className="text-[10px] text-muted-foreground">{o.customerCity}</p>
+                        </td>
+                        <td>
+                          <span className="font-medium line-clamp-1">{o.productName}</span>
+                          {o.variant ? (
+                            <span className="text-xs text-muted-foreground">({o.variant})</span>
+                          ) : null}
+                        </td>
+                        <td>{o.quantity}</td>
+                        <td className="font-semibold">{inr(o.amount)}</td>
+                        <td>
+                          <input
+                            value={awbDrafts[o.id] ?? o.awbNumber ?? ""}
+                            onChange={(e) =>
+                              setAwbDrafts((prev) => ({ ...prev, [o.id]: e.target.value }))
+                            }
+                            onBlur={() => {
+                              const awb = awbDrafts[o.id]?.trim();
+                              if (awb && awb !== o.awbNumber) {
+                                void handleOrderStatus(
+                                  o.id,
+                                  o.status as
+                                    | "Processing"
+                                    | "Packed"
+                                    | "Shipped"
+                                    | "Delivered"
+                                    | "Cancelled",
+                                  awb,
+                                );
+                              }
+                            }}
+                            placeholder="AWB #"
+                            className="w-28 rounded-lg border border-border bg-background px-2 py-1 text-xs"
+                          />
+                        </td>
+                        <td>
+                          <select
+                            value={o.status}
+                            onChange={(e) =>
+                              handleOrderStatus(
+                                o.id,
+                                e.target.value as
+                                  | "Processing"
+                                  | "Packed"
+                                  | "Shipped"
+                                  | "Delivered"
+                                  | "Cancelled",
+                                awbDrafts[o.id]?.trim() || o.awbNumber || undefined,
+                              )
+                            }
+                            className="rounded-full border border-border bg-background px-3 py-1 text-xs font-medium"
+                          >
+                            {["Processing", "Packed", "Shipped", "Delivered", "Cancelled"].map(
+                              (s) => (
+                                <option key={s} value={s}>
+                                  {s}
+                                </option>
+                              ),
+                            )}
+                          </select>
+                        </td>
+                      </tr>
+                    ))}
                 </tbody>
               </table>
             </div>
@@ -1103,27 +1427,34 @@ function VendorDash() {
               <tr>
                 <th>Customer Name</th>
                 <th>Orders Placed</th>
+                <th>Total Spend</th>
                 <th>City</th>
                 <th>Status</th>
               </tr>
             </thead>
             <tbody>
               {orders.length ? (
-                [...new Set(orders.map((o) => o.customerName))].map((c) => (
-                  <tr key={c}>
-                    <td className="font-semibold">{c}</td>
-                    <td>{orders.filter((o) => o.customerName === c).length} orders</td>
-                    <td>Ahmedabad</td>
-                    <td>
-                      <span className="inline-flex items-center gap-1 text-xs text-emerald-500 font-medium">
-                        <CheckCircle2 className="h-3.5 w-3.5" /> Verified Buyer
-                      </span>
-                    </td>
-                  </tr>
-                ))
+                [...new Set(orders.map((o) => o.customerName))].map((c) => {
+                  const custOrders = orders.filter((o) => o.customerName === c);
+                  const spend = custOrders.reduce((acc, o) => acc + o.amount, 0);
+                  const city = custOrders[0]?.customerCity || "India";
+                  return (
+                    <tr key={c}>
+                      <td className="font-semibold">{c}</td>
+                      <td>{custOrders.length} orders</td>
+                      <td className="font-semibold text-gold-deep">{inr(spend)}</td>
+                      <td>{city}</td>
+                      <td>
+                        <span className="inline-flex items-center gap-1 text-xs text-emerald-500 font-medium">
+                          <CheckCircle2 className="h-3.5 w-3.5" /> Verified Buyer
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })
               ) : (
                 <tr>
-                  <td colSpan={4} className="text-center py-6 text-muted-foreground">
+                  <td colSpan={5} className="text-center py-6 text-muted-foreground">
                     Customer registry will populate as orders are completed.
                   </td>
                 </tr>
@@ -1138,7 +1469,7 @@ function VendorDash() {
           <Panel title="Gross Revenue Trend">{chart}</Panel>
           <Panel title="Monthly Orders">
             <ResponsiveContainer width="100%" height={260}>
-              <BarChart data={salesSeries}>
+              <BarChart data={chartData}>
                 <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
                 <XAxis dataKey="month" fontSize={12} />
                 <YAxis fontSize={12} />
@@ -1220,7 +1551,8 @@ function VendorDash() {
           action={
             <button
               onClick={handlePayoutRequest}
-              className="rounded-full bg-gold-gradient px-5 py-2 text-xs font-bold text-navy shadow-gold hover:opacity-90 transition"
+              disabled={stats.netPayable <= 0}
+              className="rounded-full bg-gold-gradient px-5 py-2 text-xs font-bold text-navy shadow-gold hover:opacity-90 disabled:opacity-40 transition"
             >
               Request Payout ({inr(stats.netPayable)})
             </button>
@@ -1314,21 +1646,308 @@ function VendorDash() {
 
       {tab === "settings" && (
         <Panel title="Seller Studio Preferences" className="max-w-2xl">
-          {["Email alerts on new customer orders", "Low inventory alerts (<10 units)", "Weekly automated payout report"].map((s) => (
+          {(
+            [
+              ["emailOrders", "Email alerts on new customer orders"],
+              ["lowStock", "Low inventory alerts (<10 units)"],
+              ["weeklyPayout", "Weekly automated payout report"],
+            ] as const
+          ).map(([key, label]) => (
             <label
-              key={s}
+              key={key}
               className="flex items-center justify-between border-t border-border py-3.5 text-sm first:border-0"
             >
-              <span>{s}</span>
+              <span>{label}</span>
               <input
                 type="checkbox"
-                defaultChecked
+                checked={prefs[key] ?? true}
                 className="h-4 w-4 accent-gold"
-                onChange={(e) => toast(`${s}: ${e.target.checked ? "Enabled" : "Disabled"}`)}
+                onChange={(e) => {
+                  const next = { ...prefs, [key]: e.target.checked };
+                  setPrefs(next);
+                  try {
+                    localStorage.setItem(`nexora-vendor-prefs-${vendorId}`, JSON.stringify(next));
+                  } catch {
+                    // ignore
+                  }
+                  toast(`${label}: ${e.target.checked ? "Enabled" : "Disabled"}`);
+                }}
               />
             </label>
           ))}
         </Panel>
+      )}
+
+      {editProd && (
+        <div
+          className="fixed inset-0 z-50 grid place-items-center bg-navy/50 p-4 backdrop-blur-sm"
+          onClick={() => setEditProd(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-3xl bg-card p-6 shadow-luxe"
+          >
+            <div className="mb-4 flex items-center justify-between">
+              <h3 className="font-display text-2xl">Edit Product</h3>
+              <button onClick={() => setEditProd(null)} aria-label="Close">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const ok = await updateAdminProductFn({
+                  data: {
+                    productId: editProd.id,
+                    name: editProd.name,
+                    price: Number(editProd.price),
+                    mrp: Number(editProd.mrp) || Number(editProd.price),
+                    stock: Number(editProd.stock),
+                    status: editProd.status,
+                  },
+                });
+                setProducts((prev) =>
+                  prev.map((x) =>
+                    x.id === editProd.id
+                      ? {
+                          ...x,
+                          name: editProd.name,
+                          price: Number(editProd.price),
+                          mrp: Number(editProd.mrp) || Number(editProd.price),
+                          stock: Number(editProd.stock),
+                          status: editProd.status,
+                        }
+                      : x,
+                  ),
+                );
+                if (ok) {
+                  const fresh = await fetchProductsFn().catch(() => []);
+                  if (fresh.length) useStore.getState().setCatalog(fresh);
+                  toast.success("Product updated in MySQL!");
+                } else {
+                  toast.info("Product updated locally");
+                }
+                setEditProd(null);
+              }}
+              className="space-y-3"
+            >
+              <label className="block text-sm">
+                <span className="mb-1 block text-muted-foreground">Name</span>
+                <input
+                  required
+                  value={editProd.name}
+                  onChange={(e) => setEditProd({ ...editProd, name: e.target.value })}
+                  className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                />
+              </label>
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block text-sm">
+                  <span className="mb-1 block text-muted-foreground">Price (₹)</span>
+                  <input
+                    required
+                    type="number"
+                    min={1}
+                    value={editProd.price}
+                    onChange={(e) => setEditProd({ ...editProd, price: e.target.value })}
+                    className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                  />
+                </label>
+                <label className="block text-sm">
+                  <span className="mb-1 block text-muted-foreground">MRP (₹)</span>
+                  <input
+                    required
+                    type="number"
+                    min={1}
+                    value={editProd.mrp}
+                    onChange={(e) => setEditProd({ ...editProd, mrp: e.target.value })}
+                    className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                  />
+                </label>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block text-sm">
+                  <span className="mb-1 block text-muted-foreground">Stock</span>
+                  <input
+                    required
+                    type="number"
+                    min={0}
+                    value={editProd.stock}
+                    onChange={(e) => setEditProd({ ...editProd, stock: e.target.value })}
+                    className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                  />
+                </label>
+                <label className="block text-sm">
+                  <span className="mb-1 block text-muted-foreground">Status</span>
+                  <select
+                    value={editProd.status}
+                    onChange={(e) =>
+                      setEditProd({
+                        ...editProd,
+                        status: e.target.value as "Active" | "Draft" | "Archived",
+                      })
+                    }
+                    className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                  >
+                    <option value="Active">Active</option>
+                    <option value="Draft">Draft</option>
+                    <option value="Archived">Archived</option>
+                  </select>
+                </label>
+              </div>
+              <div className="flex justify-end gap-2 pt-3">
+                <button
+                  type="button"
+                  onClick={() => setEditProd(null)}
+                  className="rounded-full border border-border px-4 py-2 text-xs font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="rounded-full bg-gold-gradient px-5 py-2 text-xs font-bold text-navy shadow-gold"
+                >
+                  Save Changes
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+      {catModal && (
+        <div
+          className="fixed inset-0 z-50 grid place-items-center bg-navy/50 p-4 backdrop-blur-sm"
+          onClick={() => setCatModal(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-3xl bg-card p-6 shadow-luxe"
+          >
+            <div className="mb-4 flex items-center justify-between">
+              <h3 className="font-display text-2xl">
+                {catModal.mode === "add" ? "Add Category" : "Edit Category"}
+              </h3>
+              <button onClick={() => setCatModal(null)} aria-label="Close">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!catModal.name.trim()) return;
+                if (catModal.mode === "add") {
+                  const res = await createCategoryFn({
+                    data: { name: catModal.name.trim(), image: catModal.image.trim() },
+                  });
+                  if (res.success && res.category) {
+                    const fresh = await fetchCategoriesFn().catch(() => []);
+                    if (fresh.length) {
+                      useStore.getState().setCatalogCategories(
+                        fresh.map((c) => ({
+                          id: c.id,
+                          name: c.name,
+                          image: c.image || img.watch,
+                          commissionRate: c.commissionRate,
+                          displayOrder: c.displayOrder,
+                          productCount: c.productCount,
+                        })),
+                      );
+                    }
+                    toast.success(`Category "${catModal.name}" added!`);
+                  } else {
+                    const slug = catModal.name
+                      .trim()
+                      .toLowerCase()
+                      .replace(/[^a-z0-9]+/g, "-")
+                      .replace(/(^-|-$)/g, "");
+                    useStore.getState().setCatalogCategories([
+                      ...catalogCategories,
+                      {
+                        id: slug || `cat-${Date.now()}`,
+                        name: catModal.name.trim(),
+                        image: catModal.image.trim() || img.watch,
+                        productCount: 0,
+                      },
+                    ]);
+                    toast.info(`Category "${catModal.name}" added locally`);
+                  }
+                } else if (catModal.id) {
+                  const ok = await updateCategoryFn({
+                    data: {
+                      id: catModal.id,
+                      name: catModal.name.trim(),
+                      image: catModal.image.trim(),
+                    },
+                  });
+                  if (ok) {
+                    const fresh = await fetchCategoriesFn().catch(() => []);
+                    if (fresh.length) {
+                      useStore.getState().setCatalogCategories(
+                        fresh.map((c) => ({
+                          id: c.id,
+                          name: c.name,
+                          image: c.image || img.watch,
+                          commissionRate: c.commissionRate,
+                          displayOrder: c.displayOrder,
+                          productCount: c.productCount,
+                        })),
+                      );
+                    }
+                    toast.success(`Category "${catModal.name}" updated!`);
+                  } else {
+                    useStore.getState().setCatalogCategories(
+                      catalogCategories.map((c) =>
+                        c.id === catModal.id
+                          ? {
+                              ...c,
+                              name: catModal.name.trim(),
+                              image: catModal.image.trim() || c.image,
+                            }
+                          : c,
+                      ),
+                    );
+                    toast.info(`Category "${catModal.name}" updated locally`);
+                  }
+                }
+                setCatModal(null);
+              }}
+              className="space-y-3"
+            >
+              <label className="block text-sm">
+                <span className="mb-1 block text-muted-foreground">Category Name *</span>
+                <input
+                  required
+                  value={catModal.name}
+                  onChange={(e) => setCatModal({ ...catModal, name: e.target.value })}
+                  placeholder="e.g. Footwear"
+                  className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                />
+              </label>
+              <label className="block text-sm">
+                <span className="mb-1 block text-muted-foreground">Image URL</span>
+                <input
+                  value={catModal.image}
+                  onChange={(e) => setCatModal({ ...catModal, image: e.target.value })}
+                  className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                />
+              </label>
+              <div className="flex justify-end gap-2 pt-3">
+                <button
+                  type="button"
+                  onClick={() => setCatModal(null)}
+                  className="rounded-full border border-border px-4 py-2 text-xs font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="rounded-full bg-gold-gradient px-5 py-2 text-xs font-bold text-navy shadow-gold"
+                >
+                  {catModal.mode === "add" ? "Create Category" : "Save Category"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </DashShell>
   );

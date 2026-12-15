@@ -18,7 +18,8 @@ import { useStore } from "@/lib/store";
 import { ProductCard } from "@/components/shop/ProductCard";
 import { SectionTitle, Stars } from "@/components/shop/bits";
 import { cn } from "@/lib/utils";
-import { fetchProductByIdFn, getProductReviewsFn, submitProductReviewFn } from "@/lib/api";
+import { fetchProductByIdFn, getProductReviewsFn, submitProductReviewFn, toggleWishlistFn } from "@/lib/api";
+import { FREE_SHIPPING_MIN, SHIPPING_FEE } from "@/lib/pricing";
 import type { ProductReviewRecord } from "@/lib/marketplace.server";
 
 export const Route = createFileRoute("/product/$id")({
@@ -70,7 +71,9 @@ function ProductPage() {
   const { id } = Route.useParams();
   const loaderData = Route.useLoaderData();
   const p = loaderData?.product ?? getProduct(id)!;
-  const vendor = getVendor(p.vendorId);
+  const catalogProducts = useStore((s) => s.catalogProducts);
+  const catalogVendors = useStore((s) => s.catalogVendors);
+  const vendor = catalogVendors.find((v) => v.id === p.vendorId) ?? getVendor(p.vendorId);
   const navigate = useNavigate();
   const [view, setView] = useState(0);
   const [color, setColor] = useState(p.colors[0] ?? "");
@@ -117,9 +120,10 @@ function ProductPage() {
   ];
   const variant = [color, size].filter(Boolean).join(" / ");
   const out = p.stock === 0;
-  const similar = products
+  const similarPool = catalogProducts.length ? catalogProducts : products;
+  const similar = similarPool
     .filter((x) => x.category === p.category && x.id !== p.id)
-    .concat(products.filter((x) => x.category !== p.category))
+    .concat(similarPool.filter((x) => x.category !== p.category))
     .slice(0, 5);
 
   return (
@@ -317,6 +321,11 @@ function ProductPage() {
             <button
               onClick={() => {
                 const on = useStore.getState().toggleWish(p.id);
+                if (user?.id && user.id !== "usr_demo_01") {
+                  void toggleWishlistFn({ data: { userId: user.id, productId: p.id, add: on } }).catch(
+                    () => {},
+                  );
+                }
                 toast(on ? "Saved to wishlist" : "Removed from wishlist");
               }}
               aria-label="Wishlist"
@@ -341,11 +350,20 @@ function ProductPage() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              setPinMsg(
-                /^\d{6}$/.test(pin)
-                  ? `Delivers to ${pin} by ${new Date(Date.now() + 2 * 864e5).toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short" })} — free`
-                  : "Enter a valid 6-digit PIN code",
-              );
+              if (!/^\d{6}$/.test(pin)) {
+                setPinMsg("Enter a valid 6-digit PIN code");
+                return;
+              }
+              const eta = new Date(Date.now() + 2 * 864e5).toLocaleDateString("en-IN", {
+                weekday: "short",
+                day: "numeric",
+                month: "short",
+              });
+              const shipNote =
+                p.price >= FREE_SHIPPING_MIN
+                  ? "free delivery"
+                  : `${inr(SHIPPING_FEE)} delivery (free over ${inr(FREE_SHIPPING_MIN)})`;
+              setPinMsg(`Delivers to ${pin} by ${eta} — ${shipNote}`);
             }}
             className="mt-8 rounded-2xl border border-border bg-card p-5"
           >
@@ -579,18 +597,28 @@ function ProductPage() {
                     <p className="mt-1 text-sm text-muted-foreground">
                       {(reviews.length > 0 ? Math.max(p.reviews, reviews.length) : p.reviews).toLocaleString()} ratings
                     </p>
-                    {[5, 4, 3, 2, 1].map((s, i) => (
-                      <div key={s} className="mt-2 flex items-center gap-2 text-xs">
-                        {s}★
-                        <div className="h-1.5 flex-1 rounded-full bg-muted">
-                          <motion.div
-                            initial={{ width: 0 }}
-                            animate={{ width: `${[74, 16, 6, 3, 1][i]}%` }}
-                            className="h-full rounded-full bg-gold"
-                          />
+                    {[5, 4, 3, 2, 1].map((s, i) => {
+                      const pct =
+                        reviews.length > 0
+                          ? Math.round(
+                              (reviews.filter((r) => Math.round(r.rating) === s).length /
+                                reviews.length) *
+                                100,
+                            )
+                          : ([74, 16, 6, 3, 1][i] ?? 0);
+                      return (
+                        <div key={s} className="mt-2 flex items-center gap-2 text-xs">
+                          {s}★
+                          <div className="h-1.5 flex-1 rounded-full bg-muted">
+                            <motion.div
+                              initial={{ width: 0 }}
+                              animate={{ width: `${pct}%` }}
+                              className="h-full rounded-full bg-gold"
+                            />
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
 
                   <div className="space-y-4">

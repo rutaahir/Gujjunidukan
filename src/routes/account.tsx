@@ -28,6 +28,7 @@ import {
   updateUserProfileFn,
   getUserOrdersFn,
   cancelOrderFn,
+  getUserWishlistFn,
 } from "@/lib/api";
 import type { AddressRecord } from "@/lib/auth.server";
 
@@ -130,6 +131,15 @@ function Account() {
           }
         })
         .catch(() => {});
+      getUserWishlistFn({ data: user.id })
+        .then((ids) => {
+          if (Array.isArray(ids) && ids.length > 0) {
+            const current = useStore.getState().wishlist;
+            const merged = [...new Set([...ids, ...current])];
+            useStore.setState({ wishlist: merged });
+          }
+        })
+        .catch(() => {});
     } else {
       setProfile({ name: "", email: "", phone: "" });
       setAddresses([]);
@@ -173,7 +183,16 @@ function Account() {
           phone: profile.phone,
         });
         toast.success("Profile details updated successfully!");
-      } else {
+        getUserWishlistFn({ data: user.id })
+        .then((ids) => {
+          if (Array.isArray(ids) && ids.length > 0) {
+            const current = useStore.getState().wishlist;
+            const merged = [...new Set([...ids, ...current])];
+            useStore.setState({ wishlist: merged });
+          }
+        })
+        .catch(() => {});
+    } else {
         toast.error("Failed to update profile");
       }
     } catch (err) {
@@ -221,7 +240,16 @@ function Account() {
           isDefault: false,
         });
         toast.success("Address added to your account!");
-      } else {
+        getUserWishlistFn({ data: user.id })
+        .then((ids) => {
+          if (Array.isArray(ids) && ids.length > 0) {
+            const current = useStore.getState().wishlist;
+            const merged = [...new Set([...ids, ...current])];
+            useStore.setState({ wishlist: merged });
+          }
+        })
+        .catch(() => {});
+    } else {
         toast.error("Failed to add address");
       }
     } catch {
@@ -238,7 +266,16 @@ function Account() {
       if (success) {
         setAddresses((prev) => prev.filter((a) => a.id !== addressId));
         toast.success("Address removed");
-      } else {
+        getUserWishlistFn({ data: user.id })
+        .then((ids) => {
+          if (Array.isArray(ids) && ids.length > 0) {
+            const current = useStore.getState().wishlist;
+            const merged = [...new Set([...ids, ...current])];
+            useStore.setState({ wishlist: merged });
+          }
+        })
+        .catch(() => {});
+    } else {
         toast.error("Failed to delete address");
       }
     } catch {
@@ -400,7 +437,16 @@ function Account() {
                                   if (res.success) {
                                     toast.success(`Order ${o.id} cancelled and stock restored`);
                                     setDbOrders((prev) => prev.filter((x) => x.id !== o.id));
-                                  } else {
+                                    getUserWishlistFn({ data: user.id })
+        .then((ids) => {
+          if (Array.isArray(ids) && ids.length > 0) {
+            const current = useStore.getState().wishlist;
+            const merged = [...new Set([...ids, ...current])];
+            useStore.setState({ wishlist: merged });
+          }
+        })
+        .catch(() => {});
+    } else {
                                     toast.error(res.error || "Could not cancel order in MySQL");
                                   }
                                 }}
@@ -424,28 +470,34 @@ function Account() {
                             ) : null;
                           })}
                         </div>
-                        <div className="mt-6 grid grid-cols-4 gap-2">
-                          {statuses.map((s, i) => (
-                            <div key={s}>
-                              <motion.div
-                                initial={{ scaleX: 0 }}
-                                animate={{ scaleX: i <= idx ? 1 : 0 }}
-                                transition={{ delay: i * 0.2 }}
-                                style={{ originX: 0 }}
-                                className="h-1.5 rounded-full bg-gold"
-                              />
-                              <div className="-mt-1.5 h-1.5 rounded-full bg-muted" />
-                              <p
-                                className={cn(
-                                  "mt-2 text-xs",
-                                  i <= idx ? "font-semibold text-foreground" : "text-muted-foreground",
-                                )}
-                              >
-                                {s}
-                              </p>
-                            </div>
-                          ))}
-                        </div>
+                        {o.status === ("Cancelled" as string) ? (
+                          <div className="mt-4 inline-flex items-center rounded-full bg-sale/15 px-3 py-1 text-xs font-semibold text-sale">
+                            Order Cancelled
+                          </div>
+                        ) : (
+                          <div className="mt-6 grid grid-cols-4 gap-2">
+                            {statuses.map((s, i) => (
+                              <div key={s}>
+                                <motion.div
+                                  initial={{ scaleX: 0 }}
+                                  animate={{ scaleX: i <= idx ? 1 : 0 }}
+                                  transition={{ delay: i * 0.2 }}
+                                  style={{ originX: 0 }}
+                                  className="h-1.5 rounded-full bg-gold"
+                                />
+                                <div className="-mt-1.5 h-1.5 rounded-full bg-muted" />
+                                <p
+                                  className={cn(
+                                    "mt-2 text-xs",
+                                    i <= idx ? "font-semibold text-foreground" : "text-muted-foreground",
+                                  )}
+                                >
+                                  {s}
+                                </p>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </div>
                     );
                   })
@@ -702,15 +754,29 @@ function Account() {
                   "Order updates by SMS",
                   "Deal alerts by email",
                   "Personalised recommendations",
-                ].map((s, i) => (
-                  <label key={s} className="flex items-center justify-between text-sm">
-                    {s}
-                    <Switch
-                      defaultChecked={i !== 1}
-                      onCheckedChange={(v) => toast(`${s}: ${v ? "on" : "off"}`)}
-                    />
-                  </label>
-                ))}
+                ].map((s, i) => {
+                  const key = `nexora-cust-pref-${user.id}-${i}`;
+                  const initial =
+                    typeof window !== "undefined" && localStorage.getItem(key) !== null
+                      ? localStorage.getItem(key) === "true"
+                      : i !== 1;
+                  return (
+                    <label key={s} className="flex items-center justify-between text-sm">
+                      {s}
+                      <Switch
+                        defaultChecked={initial}
+                        onCheckedChange={(v) => {
+                          try {
+                            localStorage.setItem(key, String(v));
+                          } catch {
+                            // ignore
+                          }
+                          toast(`${s}: ${v ? "on" : "off"}`);
+                        }}
+                      />
+                    </label>
+                  );
+                })}
               </div>
             )}
           </motion.div>

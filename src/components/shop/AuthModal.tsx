@@ -87,6 +87,7 @@ export function AuthModal() {
       // fallback to local dev session below
     }
     login(preset.user, "demo_token_valid");
+    useStore.getState().recordLocalUser(preset.user, preset.password);
     toast.success(`Signed in as ${targetRole} (Local Dev)`);
     setAuthModalOpen(false);
     setLoading(false);
@@ -106,19 +107,49 @@ export function AuthModal() {
           },
         });
 
-        if (!res.success || !res.user || !res.token) {
-          setError(res.error || "Failed to sign in. Please verify your credentials.");
-          setLoading(false);
+        if (res.success && res.user && res.token) {
+          login(res.user, res.token);
+          useStore.getState().recordLocalUser(res.user);
+          setForm({ fullName: "", email: "", password: "", phone: "", role: "customer" });
+          toast.success(`Welcome back, ${res.user.fullName.split(" ")[0]}!`);
+          setAuthModalOpen(false);
           return;
         }
 
-        login(res.user, res.token);
-        setForm({ fullName: "", email: "", password: "", phone: "", role: "customer" });
-        toast.success(`Welcome back, ${res.user.fullName.split(" ")[0]}!`);
-        setAuthModalOpen(false);
+        if (res.dbOffline) {
+          const cleanEmail = form.email.trim().toLowerCase();
+          const localMatch = useStore
+            .getState()
+            .localUsers.find((u) => u.email.toLowerCase() === cleanEmail);
+          if (!localMatch) {
+            setError("No account found with this email (local mode). Please register first.");
+            setLoading(false);
+            return;
+          }
+          if (localMatch.password && localMatch.password !== form.password) {
+            setError("Incorrect password. Please try again.");
+            setLoading(false);
+            return;
+          }
+          const { password: _pw, ...authUser } = localMatch;
+          login(authUser, "demo_token_valid");
+          setForm({ fullName: "", email: "", password: "", phone: "", role: "customer" });
+          toast.success(`Welcome back, ${authUser.fullName.split(" ")[0]}! (Local Mode)`);
+          setAuthModalOpen(false);
+          return;
+        }
+
+        setError(res.error || "Failed to sign in. Please verify your credentials.");
+        setLoading(false);
+        return;
       } else {
         if (!form.fullName.trim() || !form.email.trim() || !form.password) {
           setError("Please complete all required fields.");
+          setLoading(false);
+          return;
+        }
+        if (form.password.length < 6) {
+          setError("Password must be at least 6 characters.");
           setLoading(false);
           return;
         }
@@ -133,16 +164,46 @@ export function AuthModal() {
           },
         });
 
-        if (!res.success || !res.user || !res.token) {
-          setError(res.error || "Registration failed. Please try again.");
-          setLoading(false);
+        if (res.success && res.user && res.token) {
+          login(res.user, res.token);
+          useStore.getState().recordLocalUser(res.user, form.password);
+          setForm({ fullName: "", email: "", password: "", phone: "", role: "customer" });
+          toast.success(`Welcome to Nexora, ${res.user.fullName.split(" ")[0]}!`);
+          setAuthModalOpen(false);
           return;
         }
 
-        login(res.user, res.token);
-        setForm({ fullName: "", email: "", password: "", phone: "", role: "customer" });
-        toast.success(`Welcome to Nexora, ${res.user.fullName.split(" ")[0]}!`);
-        setAuthModalOpen(false);
+        if (res.dbOffline) {
+          const cleanEmail = form.email.trim().toLowerCase();
+          const exists = useStore
+            .getState()
+            .localUsers.some((u) => u.email.toLowerCase() === cleanEmail);
+          if (exists) {
+            setError("An account with this email already exists.");
+            setLoading(false);
+            return;
+          }
+          const newId = `usr_loc_${Date.now().toString(36)}`;
+          const newUser = {
+            id: newId,
+            email: cleanEmail,
+            fullName: form.fullName.trim(),
+            phone: form.phone.trim() || null,
+            role: form.role,
+            tier: "Standard" as const,
+            points: 100,
+          };
+          useStore.getState().recordLocalUser(newUser, form.password);
+          login(newUser, "demo_token_valid");
+          setForm({ fullName: "", email: "", password: "", phone: "", role: "customer" });
+          toast.success(`Welcome to Nexora, ${newUser.fullName.split(" ")[0]}! (Local Mode)`);
+          setAuthModalOpen(false);
+          return;
+        }
+
+        setError(res.error || "Registration failed. Please try again.");
+        setLoading(false);
+        return;
       }
     } catch (err: unknown) {
       console.error("[AuthModal] submit error:", err);

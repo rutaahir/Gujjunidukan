@@ -2,11 +2,21 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { CommissionSettings } from "./pricing";
 import {
+  categories as seedCategories,
   products as seedProducts,
   vendors as seedVendors,
   type Product,
   type Vendor,
 } from "./data";
+
+export type CatalogCategory = {
+  id: string;
+  name: string;
+  image: string;
+  commissionRate?: number;
+  displayOrder?: number;
+  productCount?: number;
+};
 
 export type CartItem = { id: string; qty: number; variant?: string };
 const sameCartItem = (c: CartItem, id: string, variant?: string) =>
@@ -39,12 +49,16 @@ export type AuthUser = {
   vendorId?: string | null;
 };
 
+export type LocalUserRecord = AuthUser & { password?: string };
+
 type State = {
   user: AuthUser | null;
   token: string | null;
   authModalOpen: boolean;
+  localUsers: LocalUserRecord[];
   catalogProducts: Product[];
   catalogVendors: Vendor[];
+  catalogCategories: CatalogCategory[];
   cart: CartItem[];
   saved: CartItem[];
   wishlist: string[];
@@ -58,10 +72,12 @@ type State = {
   vendorStatus: Record<string, Vendor["status"]>;
   vendorProducts: VendorProduct[];
   setCatalog: (products: Product[], vendors?: Vendor[]) => void;
+  setCatalogCategories: (categories: CatalogCategory[]) => void;
   getProductById: (id: string) => Product | undefined;
   getVendorById: (id: string) => Vendor | undefined;
   login: (user: AuthUser, token: string) => void;
   logout: () => void;
+  recordLocalUser: (user: AuthUser, password?: string) => void;
   updateUser: (patch: Partial<AuthUser>) => void;
   setAuthModalOpen: (b: boolean) => void;
   add: (id: string, qty?: number, variant?: string, maxStock?: number) => void;
@@ -97,18 +113,57 @@ export const useStore = create<State>()(
       },
       token: "demo_token_valid",
       authModalOpen: false,
+      localUsers: [
+        {
+          id: "usr_demo_01",
+          email: "harshil@example.com",
+          fullName: "Shah Harshil",
+          phone: "9876543210",
+          role: "customer",
+          tier: "Gold",
+          points: 2480,
+          password: "password123",
+        },
+      ],
       catalogProducts: seedProducts,
       catalogVendors: seedVendors,
+      catalogCategories: seedCategories.map((c, idx) => ({
+        id: c.id,
+        name: c.name,
+        image: c.image,
+        commissionRate: 10,
+        displayOrder: idx,
+        productCount: seedProducts.filter((p) => p.category === c.id).length,
+      })),
       setCatalog: (catalogProducts, catalogVendors) =>
         set((s) => ({
           catalogProducts: catalogProducts.length > 0 ? catalogProducts : s.catalogProducts,
           catalogVendors:
             catalogVendors && catalogVendors.length > 0 ? catalogVendors : s.catalogVendors,
         })),
+      setCatalogCategories: (catalogCategories) => set({ catalogCategories }),
       getProductById: (id) => get().catalogProducts.find((p) => p.id === id),
       getVendorById: (id) => get().catalogVendors.find((v) => v.id === id),
       login: (user, token) => set({ user, token, authModalOpen: false }),
       logout: () => set({ user: null, token: null }),
+      recordLocalUser: (user, password) =>
+        set((s) => {
+          const exists = s.localUsers.some(
+            (u) => u.email.toLowerCase() === user.email.toLowerCase(),
+          );
+          if (exists) {
+            return {
+              localUsers: s.localUsers.map((u) =>
+                u.email.toLowerCase() === user.email.toLowerCase()
+                  ? { ...u, ...user, ...(password ? { password } : {}) }
+                  : u,
+              ),
+            };
+          }
+          return {
+            localUsers: [...s.localUsers, { ...user, ...(password ? { password } : {}) }],
+          };
+        }),
       updateUser: (patch) => set((s) => ({ user: s.user ? { ...s.user, ...patch } : null })),
       setAuthModalOpen: (authModalOpen) => set({ authModalOpen }),
       cart: [],
@@ -267,6 +322,7 @@ export const useStore = create<State>()(
         authModalOpen: _a,
         catalogProducts: _cp,
         catalogVendors: _cv,
+        catalogCategories: _cc,
         ...rest
       }) => rest,
     },

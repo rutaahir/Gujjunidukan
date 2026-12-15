@@ -4,6 +4,7 @@ import { Heart, ShoppingBag, Eye, GitCompare, BadgeCheck } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { discount, inr, type Product } from "@/lib/data";
+import { toggleWishlistFn } from "@/lib/api";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { Stars } from "./bits";
@@ -31,6 +32,12 @@ export function ProductCard({
   const wish = () => {
     const on = toggleWish(product.id);
     if (on) setBurst((b) => b + 1);
+    const uid = useStore.getState().user?.id;
+    if (uid && uid !== "usr_demo_01") {
+      void toggleWishlistFn({ data: { userId: uid, productId: product.id, add: on } }).catch(
+        () => {},
+      );
+    }
     toast(on ? "Added to wishlist" : "Removed from wishlist", { description: product.name });
   };
   const addCart = () => {

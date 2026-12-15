@@ -22,6 +22,10 @@ import {
   X,
   Upload,
   Sparkles,
+  Pencil,
+  Trash2,
+  Search,
+  Eye,
 } from "lucide-react";
 import { useEffect, useState, useTransition } from "react";
 import {
@@ -54,6 +58,20 @@ import {
   fetchProductsFn,
   updateVendorStatusFn,
   updateAdminOrderStatusFn,
+  updateAdminProductFn,
+  deleteAdminProductFn,
+  getAdminOrderDetailsFn,
+  updateAdminPaymentStatusFn,
+  createCouponFn,
+  deleteCouponFn,
+  updateCustomerStatusFn,
+  updateCustomerTierFn,
+  rejectVendorPayoutFn,
+  updateCategoryCommissionFn,
+  createCategoryFn,
+  updateCategoryFn,
+  deleteCategoryFn,
+  fetchCategoriesFn,
 } from "@/lib/api";
 import type {
   AdminPlatformStats,
@@ -64,6 +82,9 @@ import type {
   AdminOrderRecord,
   AdminProductRecord,
   AdminCouponRecord,
+  AdminCategoryRecord,
+  AdminMonthlyRevenue,
+  AdminOrderItemDetail,
 } from "@/lib/marketplace.server";
 
 const items = [
@@ -71,7 +92,7 @@ const items = [
   ["customers", Users, "Customers"],
   ["vendors", Store, "Vendors"],
   ["approval", ShieldCheck, "Vendor Approval"],
-  ["products", Package, "Products"],
+  ["products", Package, "Catalog & Categories"],
   ["orders", ShoppingCart, "Orders"],
   ["payments", CreditCard, "Payments"],
   ["commission", Percent, "Commission"],
@@ -123,6 +144,29 @@ function Admin() {
   const [dbProducts, setDbProducts] = useState<AdminProductRecord[]>([]);
   const catalogProducts = useStore((s) => s.catalogProducts);
   const catalogVendors = useStore((s) => s.catalogVendors);
+  const catalogCategories = useStore((s) => s.catalogCategories);
+  const localUsers = useStore((s) => s.localUsers);
+  const localOrders = useStore((s) => s.orders);
+
+  const displayCustomers: AdminCustomerRecord[] =
+    customers.length > 0
+      ? customers
+      : localUsers
+          .filter((u) => u.role === "customer")
+          .map((u) => ({
+            id: u.id,
+            name: u.fullName,
+            email: u.email,
+            phone: u.phone,
+            tier: u.tier,
+            status: "active" as const,
+            points: u.points,
+            ordersCount: u.id === "usr_demo_01" ? localOrders.length : 0,
+            totalSpent:
+              u.id === "usr_demo_01"
+                ? localOrders.reduce((acc, o) => acc + o.total, 0)
+                : 0,
+          }));
 
   const [addOpen, setAddOpen] = useState(false);
   const [savingProduct, setSavingProduct] = useState(false);
@@ -147,6 +191,42 @@ function Admin() {
   const [coupons, setCoupons] = useState<AdminCouponRecord[]>(
     Object.entries(COUPONS).map(([code, c]) => ({ code, ...c, active: true })),
   );
+  const [dbCategories, setDbCategories] = useState<AdminCategoryRecord[]>([]);
+  const [monthlyRevenue, setMonthlyRevenue] = useState<AdminMonthlyRevenue[]>([]);
+
+  const [custSearch, setCustSearch] = useState("");
+  const [prodSearch, setProdSearch] = useState("");
+  const [prodCatFilter, setProdCatFilter] = useState("all");
+  const [catalogSubTab, setCatalogSubTab] = useState<"products" | "categories">("products");
+  const [catSearch, setCatSearch] = useState("");
+  const [catModal, setCatModal] = useState<{
+    mode: "add" | "edit";
+    id?: string;
+    name: string;
+    image: string;
+    commissionRate: string;
+    displayOrder: string;
+  } | null>(null);
+  const [editProd, setEditProd] = useState<{
+    id: string;
+    name: string;
+    price: string;
+    mrp: string;
+    stock: string;
+    status: "Active" | "Draft" | "Archived";
+  } | null>(null);
+  const [orderSearch, setOrderSearch] = useState("");
+  const [orderStatusFilter, setOrderStatusFilter] = useState("all");
+  const [detailOrder, setDetailOrder] = useState<AdminOrderRecord | null>(null);
+  const [detailItems, setDetailItems] = useState<AdminOrderItemDetail[]>([]);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+  const [couponForm, setCouponForm] = useState({
+    code: "",
+    pct: "15",
+    minSpend: "1000",
+    label: "",
+    expiresAt: "",
+  });
 
   const loadAdminData = async () => {
     try {
@@ -161,6 +241,8 @@ function Admin() {
         if (res.orders.length > 0) setDbOrders(res.orders);
         if (res.products.length > 0) setDbProducts(res.products);
         if (res.coupons.length > 0) setCoupons(res.coupons);
+        if (res.categories.length > 0) setDbCategories(res.categories);
+        if (res.monthlyRevenue.length > 0) setMonthlyRevenue(res.monthlyRevenue);
       }
     } catch (err) {
       console.error("Failed to fetch admin data from MySQL:", err);
@@ -450,15 +532,21 @@ function Admin() {
             <Stat
               icon={Users}
               label="Registered Users"
-              value={String(stats.totalCustomers)}
-              delta="Real MySQL Accounts"
+              value={String(stats.totalCustomers || displayCustomers.length)}
+              delta={customers.length > 0 ? "Real MySQL Accounts" : "Local Session Accounts"}
             />
           </div>
 
           <div className="grid gap-6 xl:grid-cols-[2fr_1fr]">
             <Panel title="Marketplace Revenue Analytics">
               <ResponsiveContainer width="100%" height={260}>
-                <AreaChart data={salesSeries.map((s) => ({ ...s, revenue: s.revenue * 6 }))}>
+                <AreaChart
+                  data={
+                    monthlyRevenue.length > 0
+                      ? monthlyRevenue
+                      : salesSeries.map((s) => ({ ...s, revenue: s.revenue * 6 }))
+                  }
+                >
                   <defs>
                     <linearGradient id="ga" x1="0" y1="0" x2="0" y2="1">
                       <stop offset="0" stopColor="var(--navy)" stopOpacity={0.4} />
@@ -665,33 +753,128 @@ function Admin() {
       )}
 
       {tab === "customers" && (
-        <Panel title="Customer Accounts (MySQL `users`)">
+        <Panel
+          title={
+            customers.length > 0
+              ? "Customer Accounts (MySQL `users`)"
+              : "Customer Accounts (Local Session Mode)"
+          }
+        >
+          <div className="mb-4 flex items-center gap-2">
+            <div className="relative flex-1 max-w-sm">
+              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <input
+                value={custSearch}
+                onChange={(e) => setCustSearch(e.target.value)}
+                placeholder="Search customer by name or email..."
+                className="w-full rounded-xl border border-border bg-background py-2 pl-9 pr-3 text-xs"
+              />
+            </div>
+          </div>
           <table className={tableCls}>
             <thead>
               <tr>
                 <th>Customer Name</th>
                 <th>Email</th>
                 <th>Tier</th>
-                <th>Reward Points</th>
-                <th>Orders Placed</th>
+                <th>Status</th>
+                <th>Points</th>
+                <th>Orders</th>
                 <th>Total Spent</th>
+                <th>Action</th>
               </tr>
             </thead>
             <tbody>
-              {customers.map((c) => (
-                <tr key={c.id}>
-                  <td className="font-semibold">{c.name}</td>
-                  <td>{c.email}</td>
-                  <td>
-                    <span className="rounded-full bg-gold/15 px-2.5 py-0.5 text-xs font-bold text-gold-deep">
-                      {c.tier}
-                    </span>
+              {displayCustomers
+                .filter(
+                  (c) =>
+                    !custSearch.trim() ||
+                    (c.name + " " + c.email).toLowerCase().includes(custSearch.toLowerCase()),
+                )
+                .map((c) => (
+                  <tr key={c.id}>
+                    <td className="font-semibold">{c.name}</td>
+                    <td>{c.email}</td>
+                    <td>
+                      <select
+                        value={c.tier}
+                        onChange={async (e) => {
+                          const nextTier = e.target.value as
+                            | "Standard"
+                            | "Silver"
+                            | "Gold"
+                            | "Platinum";
+                          const ok = await updateCustomerTierFn({
+                            data: { userId: c.id, tier: nextTier },
+                          });
+                          setCustomers((prev) =>
+                            prev.map((x) => (x.id === c.id ? { ...x, tier: nextTier } : x)),
+                          );
+                          toast.success(
+                            ok
+                              ? `${c.name} tier updated to ${nextTier}`
+                              : `${c.name} tier updated locally`,
+                          );
+                        }}
+                        className="rounded-lg border border-border bg-background px-2 py-1 text-xs font-semibold"
+                      >
+                        {(["Standard", "Silver", "Gold", "Platinum"] as const).map((t) => (
+                          <option key={t} value={t}>
+                            {t}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      <span
+                        className={cn(
+                          "rounded-full px-2.5 py-0.5 text-xs font-semibold",
+                          c.status === "banned"
+                            ? "bg-sale/15 text-sale"
+                            : "bg-emerald-500/15 text-emerald-600",
+                        )}
+                      >
+                        {c.status || "active"}
+                      </span>
+                    </td>
+                    <td className="font-mono text-xs">{c.points} pts</td>
+                    <td>{c.ordersCount}</td>
+                    <td className="font-semibold text-gold-deep">{inr(c.totalSpent)}</td>
+                    <td>
+                      <button
+                        onClick={async () => {
+                          const nextStatus = c.status === "banned" ? "active" : "banned";
+                          const ok = await updateCustomerStatusFn({
+                            data: { userId: c.id, status: nextStatus },
+                          });
+                          setCustomers((prev) =>
+                            prev.map((x) => (x.id === c.id ? { ...x, status: nextStatus } : x)),
+                          );
+                          toast.success(
+                            ok
+                              ? `${c.name} is now ${nextStatus}`
+                              : `${c.name} marked ${nextStatus} locally`,
+                          );
+                        }}
+                        className={cn(
+                          "rounded-full px-3 py-1 text-xs font-semibold",
+                          c.status === "banned"
+                            ? "bg-emerald-500/15 text-emerald-600"
+                            : "bg-sale/10 text-sale hover:bg-sale/20",
+                        )}
+                      >
+                        {c.status === "banned" ? "Activate" : "Ban"}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              {displayCustomers.length === 0 && (
+                <tr>
+                  <td colSpan={8} className="py-8 text-center text-sm text-muted-foreground">
+                    No customer accounts registered yet.
                   </td>
-                  <td className="font-mono text-xs">{c.points} pts</td>
-                  <td>{c.ordersCount}</td>
-                  <td className="font-semibold text-gold-deep">{inr(c.totalSpent)}</td>
                 </tr>
-              ))}
+              )}
             </tbody>
           </table>
         </Panel>
@@ -724,22 +907,46 @@ function Admin() {
                           "rounded-full px-2.5 py-0.5 text-xs font-semibold",
                           p.status === "Paid"
                             ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
-                            : "bg-amber-500/15 text-amber-600",
+                            : p.status === "Rejected"
+                              ? "bg-sale/15 text-sale"
+                              : "bg-amber-500/15 text-amber-600",
                         )}
                       >
                         {p.status}
                       </span>
                     </td>
                     <td>
-                      {p.status !== "Paid" ? (
-                        <button
-                          onClick={() => handleReleasePayout(p.id, p.vendorName, p.amount)}
-                          className="rounded-full bg-gold-gradient px-4 py-1 text-xs font-bold text-navy shadow-gold hover:opacity-90 transition"
-                        >
-                          Disburse Funds
-                        </button>
+                      {p.status === "Requested" || p.status === "Processing" ? (
+                        <div className="flex items-center gap-2">
+                          <button
+                            onClick={() => handleReleasePayout(p.id, p.vendorName, p.amount)}
+                            className="rounded-full bg-gold-gradient px-3.5 py-1 text-xs font-bold text-navy shadow-gold hover:opacity-90 transition"
+                          >
+                            Disburse
+                          </button>
+                          <button
+                            onClick={async () => {
+                              const ok = await rejectVendorPayoutFn({ data: p.id });
+                              if (ok) {
+                                setPayouts((prev) =>
+                                  prev.map((x) =>
+                                    x.id === p.id ? { ...x, status: "Rejected" } : x,
+                                  ),
+                                );
+                                toast.success(`Payout ${p.id} rejected`);
+                              } else {
+                                toast.error("Could not reject payout");
+                              }
+                            }}
+                            className="rounded-full border border-sale/40 px-3 py-1 text-xs font-semibold text-sale hover:bg-sale/10"
+                          >
+                            Reject
+                          </button>
+                        </div>
                       ) : (
-                        <span className="text-xs text-muted-foreground">{p.referenceId}</span>
+                        <span className="text-xs text-muted-foreground">
+                          {p.referenceId || p.status}
+                        </span>
                       )}
                     </td>
                   </tr>
@@ -755,47 +962,125 @@ function Admin() {
       )}
 
       {tab === "commission" && (
-        <Panel title="Commission Rules Engine">
-          <p className="text-sm text-muted-foreground mb-4">
-            Set default marketplace rate. Configure per-vendor overrides in the Vendors tab.
-          </p>
-          <div className="max-w-xl space-y-4">
-            <div className="flex flex-wrap items-center gap-4 p-4 rounded-2xl border border-border bg-card">
-              <div className="flex-1">
-                <p className="font-semibold text-sm">Default Marketplace Commission</p>
-                <p className="text-xs text-muted-foreground">Applied to new unclassified products</p>
-              </div>
-              <div className="flex items-center gap-2">
-                <input
-                  type="number"
-                  min={0}
-                  max={50}
-                  value={draft.defaultRate}
-                  onChange={(e) =>
-                    setDraft({ ...draft, defaultRate: Math.max(0, Math.min(50, Number(e.target.value))) })
-                  }
-                  className="w-20 rounded-xl border border-border bg-background px-3 py-2 text-sm font-bold"
-                />
-                <span className="text-sm font-semibold">%</span>
-                <button
-                  onClick={() => {
-                    setCommission(draft);
-                    toast.success(`Default commission updated to ${draft.defaultRate}%`);
-                  }}
-                  className="rounded-full bg-navy px-4 py-2 text-xs font-semibold text-pearl"
-                >
-                  Save
-                </button>
+        <div className="space-y-6">
+          <Panel title="Default Marketplace Commission">
+            <div className="max-w-xl">
+              <div className="flex flex-wrap items-center gap-4 p-4 rounded-2xl border border-border bg-card">
+                <div className="flex-1">
+                  <p className="font-semibold text-sm">Default Marketplace Commission</p>
+                  <p className="text-xs text-muted-foreground">
+                    Applied to unclassified products
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number"
+                    min={0}
+                    max={50}
+                    value={draft.defaultRate}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        defaultRate: Math.max(0, Math.min(50, Number(e.target.value))),
+                      })
+                    }
+                    className="w-20 rounded-xl border border-border bg-background px-3 py-2 text-sm font-bold"
+                  />
+                  <span className="text-sm font-semibold">%</span>
+                  <button
+                    onClick={() => {
+                      setCommission(draft);
+                      toast.success(`Default commission updated to ${draft.defaultRate}%`);
+                    }}
+                    className="rounded-full bg-navy px-4 py-2 text-xs font-semibold text-pearl"
+                  >
+                    Save
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
-        </Panel>
+          </Panel>
+
+          <Panel title="Category Commission Rules (MySQL `categories`)">
+            <table className={tableCls}>
+              <thead>
+                <tr>
+                  <th>Category</th>
+                  <th>Commission Rate (%)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(dbCategories.length > 0
+                  ? dbCategories
+                  : categories.map((c) => ({ id: c.id, name: c.name, commissionRate: 10 }))
+                ).map((cat) => (
+                  <tr key={cat.id}>
+                    <td className="font-medium capitalize">{cat.name}</td>
+                    <td>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="number"
+                          min={0}
+                          max={50}
+                          defaultValue={cat.commissionRate}
+                          onBlur={async (e) => {
+                            const rate = Math.max(0, Math.min(50, Number(e.target.value)));
+                            const ok = await updateCategoryCommissionFn({
+                              data: { categoryId: cat.id, commissionRate: rate },
+                            });
+                            toast.success(
+                              ok
+                                ? `${cat.name} commission saved (${rate}%)`
+                                : `${cat.name} rate updated locally`,
+                            );
+                          }}
+                          className="w-20 rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-semibold"
+                        />
+                        <span className="text-xs text-muted-foreground">%</span>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </Panel>
+        </div>
       )}
 
-      {(tab === "orders" || tab === "payments") && (
-        <Panel title="Master Transactions (MySQL `orders` & `order_items`)">
+      {tab === "orders" && (
+        <Panel title="Master Orders (MySQL `orders` & `order_items`)">
+          <div className="mb-4 flex flex-wrap items-center gap-3">
+            <div className="relative flex-1 min-w-[200px] max-w-sm">
+              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <input
+                value={orderSearch}
+                onChange={(e) => setOrderSearch(e.target.value)}
+                placeholder="Search order ID or customer..."
+                className="w-full rounded-xl border border-border bg-background py-2 pl-9 pr-3 text-xs"
+              />
+            </div>
+            <select
+              value={orderStatusFilter}
+              onChange={(e) => setOrderStatusFilter(e.target.value)}
+              className="rounded-xl border border-border bg-background px-3 py-2 text-xs font-medium"
+            >
+              <option value="all">All Statuses</option>
+              {(["Processing", "Shipped", "Out for delivery", "Delivered", "Cancelled"] as const).map(
+                (s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ),
+              )}
+            </select>
+          </div>
           <OrderTable
-            rows={rows}
+            rows={rows.filter(
+              (r) =>
+                (orderStatusFilter === "all" || r.status === orderStatusFilter) &&
+                (!orderSearch.trim() ||
+                  (r.id + " " + r.customer).toLowerCase().includes(orderSearch.toLowerCase())),
+            )}
             onStatusChange={async (orderId, status) => {
               const ok = await updateAdminOrderStatusFn({ data: { orderId, status } });
               if (ok) {
@@ -807,60 +1092,782 @@ function Admin() {
                 toast.info(`Order ${orderId} status updated locally`);
               }
             }}
+            onViewDetails={async (orderId) => {
+              const found = dbOrders.find((o) => o.id === orderId) || null;
+              setDetailOrder(found);
+              setLoadingDetail(true);
+              const items = await getAdminOrderDetailsFn({ data: orderId }).catch(() => []);
+              setDetailItems(items);
+              setLoadingDetail(false);
+            }}
           />
         </Panel>
       )}
 
-      {tab === "products" && (
-        <Panel title="Global Catalog">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <p className="text-xs text-muted-foreground">
-              Showing {(dbProducts.length > 0 ? dbProducts : catalogProducts.length > 0 ? catalogProducts : seedProducts).length} products across all vendors
-            </p>
-            <button
-              type="button"
-              onClick={() => setAddOpen(true)}
-              className="inline-flex items-center gap-2 rounded-full bg-gold-gradient px-5 py-2.5 text-xs font-bold text-navy shadow-gold transition hover:opacity-90"
-            >
-              <Plus className="h-4 w-4" />
-              Add Product
-            </button>
-          </div>
-          <table className={tableCls}>
-            <thead>
-              <tr>
-                <th>Product</th>
-                <th>Category</th>
-                <th>Price</th>
-                <th>Live Stock</th>
-              </tr>
-            </thead>
-            <tbody>
-              {(dbProducts.length > 0
-                ? dbProducts
-                : catalogProducts.length > 0
-                  ? catalogProducts
-                  : seedProducts
-              ).map((p) => (
-                <tr key={p.id}>
-                  <td className="flex items-center gap-3">
-                    {p.image && (
-                      <img
-                        src={p.image}
-                        alt=""
-                        className="h-9 w-9 rounded-lg bg-muted object-contain"
-                      />
-                    )}
-                    <span className="font-medium line-clamp-1">{p.name}</span>
-                  </td>
-                  <td className="capitalize">{p.category}</td>
-                  <td className="font-semibold">{inr(p.price)}</td>
-                  <td>{p.stock} units</td>
+      {tab === "payments" && (
+        <Panel title="Payments & Refunds Ledger (MySQL `orders`)">
+          <div className="overflow-x-auto">
+            <table className={tableCls}>
+              <thead>
+                <tr>
+                  <th>Order ID</th>
+                  <th>Customer</th>
+                  <th>Method</th>
+                  <th>Amount</th>
+                  <th>Commission</th>
+                  <th>Payment Status</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {(dbOrders.length > 0
+                  ? dbOrders
+                  : rows.map((r) => ({
+                      id: r.id,
+                      customer: r.customer,
+                      vendorId: r.vendorId,
+                      category: r.category,
+                      total: r.amount,
+                      commission: r.commission,
+                      status: r.status,
+                      paymentMethod: "card",
+                      paymentStatus: "Paid",
+                      deliveryAddress: "",
+                      itemsCount: 1,
+                      date: "date" in r ? r.date : new Date().toISOString().slice(0, 10),
+                    }))
+                ).map((o) => (
+                  <tr key={o.id}>
+                    <td className="font-mono text-xs font-semibold">{o.id}</td>
+                    <td>{o.customer}</td>
+                    <td className="uppercase text-xs font-semibold">{o.paymentMethod}</td>
+                    <td className="font-bold">{inr(o.total)}</td>
+                    <td className="text-gold-deep font-semibold">{inr(o.commission)}</td>
+                    <td>
+                      <select
+                        value={o.paymentStatus}
+                        onChange={async (e) => {
+                          const next = e.target.value as "Pending" | "Paid" | "Failed" | "Refunded";
+                          const ok = await updateAdminPaymentStatusFn({
+                            data: { orderId: o.id, paymentStatus: next },
+                          });
+                          setDbOrders((prev) =>
+                            prev.map((x) => (x.id === o.id ? { ...x, paymentStatus: next } : x)),
+                          );
+                          toast.success(
+                            ok
+                              ? `Payment ${o.id} marked ${next}`
+                              : `Payment ${o.id} updated locally`,
+                          );
+                        }}
+                        className="rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-semibold"
+                      >
+                        {(["Pending", "Paid", "Failed", "Refunded"] as const).map((ps) => (
+                          <option key={ps} value={ps}>
+                            {ps}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </Panel>
+      )}
+
+      {tab === "products" && (
+        <div className="space-y-4">
+          <div className="inline-flex rounded-full border border-border bg-card p-1 shadow-sm">
+            {(
+              [
+                ["products", "Products"],
+                ["categories", "Categories"],
+              ] as const
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setCatalogSubTab(k)}
+                className={cn(
+                  "rounded-full px-5 py-2 text-xs font-semibold transition",
+                  catalogSubTab === k
+                    ? "bg-navy text-pearl shadow-sm"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          {catalogSubTab === "products" ? (
+            <Panel title="Global Catalog — Products">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center gap-2 flex-1">
+                  <div className="relative min-w-[200px] max-w-xs flex-1">
+                    <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                    <input
+                      value={prodSearch}
+                      onChange={(e) => setProdSearch(e.target.value)}
+                      placeholder="Search products..."
+                      className="w-full rounded-xl border border-border bg-background py-2 pl-9 pr-3 text-xs"
+                    />
+                  </div>
+                  <select
+                    value={prodCatFilter}
+                    onChange={(e) => setProdCatFilter(e.target.value)}
+                    className="rounded-xl border border-border bg-background px-3 py-2 text-xs font-medium capitalize"
+                  >
+                    <option value="all">All Categories</option>
+                    {(dbCategories.length > 0 ? dbCategories : catalogCategories).map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAddOpen(true)}
+                  className="inline-flex items-center gap-2 rounded-full bg-gold-gradient px-5 py-2.5 text-xs font-bold text-navy shadow-gold transition hover:opacity-90"
+                >
+                  <Plus className="h-4 w-4" />
+                  Add Product
+                </button>
+              </div>
+              <table className={tableCls}>
+                <thead>
+                  <tr>
+                    <th>Product</th>
+                    <th>Category</th>
+                    <th>Price</th>
+                    <th>Live Stock</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(dbProducts.length > 0
+                    ? dbProducts
+                    : catalogProducts.length > 0
+                      ? catalogProducts
+                      : seedProducts
+                  )
+                    .filter(
+                      (p) =>
+                        (prodCatFilter === "all" || p.category === prodCatFilter) &&
+                        (!prodSearch.trim() ||
+                          p.name.toLowerCase().includes(prodSearch.toLowerCase())),
+                    )
+                    .map((p) => {
+                      const pStatus = "status" in p ? String(p.status) : "Active";
+                      const pMrp = "mrp" in p && p.mrp ? Number(p.mrp) : p.price;
+                      return (
+                        <tr key={p.id}>
+                          <td className="flex items-center gap-3">
+                            {p.image && (
+                              <img
+                                src={p.image}
+                                alt=""
+                                className="h-9 w-9 rounded-lg bg-muted object-contain"
+                              />
+                            )}
+                            <span className="font-medium line-clamp-1">{p.name}</span>
+                          </td>
+                          <td className="capitalize">{p.category}</td>
+                          <td className="font-semibold">{inr(p.price)}</td>
+                          <td>{p.stock} units</td>
+                          <td>
+                            <span
+                              className={cn(
+                                "rounded-full px-2.5 py-0.5 text-xs font-semibold",
+                                pStatus === "Active"
+                                  ? "bg-emerald-500/15 text-emerald-600"
+                                  : "bg-amber-500/15 text-amber-600",
+                              )}
+                            >
+                              {pStatus}
+                            </span>
+                          </td>
+                          <td>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditProd({
+                                    id: p.id,
+                                    name: p.name,
+                                    price: String(p.price),
+                                    mrp: String(pMrp),
+                                    stock: String(p.stock),
+                                    status:
+                                      pStatus === "Draft" || pStatus === "Archived"
+                                        ? pStatus
+                                        : "Active",
+                                  })
+                                }
+                                aria-label="Edit product"
+                                className="rounded-lg border border-border p-1.5 hover:border-gold"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  const ok = await deleteAdminProductFn({ data: p.id });
+                                  if (ok) {
+                                    setDbProducts((prev) => prev.filter((x) => x.id !== p.id));
+                                    const fresh = await fetchProductsFn().catch(() => []);
+                                    useStore.getState().setCatalog(fresh);
+                                    toast.success(`Removed "${p.name}"`);
+                                  } else {
+                                    useStore
+                                      .getState()
+                                      .setCatalog(catalogProducts.filter((x) => x.id !== p.id));
+                                    toast.info(`Removed "${p.name}" locally`);
+                                  }
+                                }}
+                                aria-label="Delete product"
+                                className="rounded-lg border border-border p-1.5 text-sale hover:bg-sale/10"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                </tbody>
+              </table>
+            </Panel>
+          ) : (
+            <Panel title="Global Catalog — Categories">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="relative min-w-[200px] max-w-xs flex-1">
+                  <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                  <input
+                    value={catSearch}
+                    onChange={(e) => setCatSearch(e.target.value)}
+                    placeholder="Search categories..."
+                    className="w-full rounded-xl border border-border bg-background py-2 pl-9 pr-3 text-xs"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCatModal({
+                      mode: "add",
+                      name: "",
+                      image: img.watch,
+                      commissionRate: "10",
+                      displayOrder: "0",
+                    })
+                  }
+                  className="inline-flex items-center gap-2 rounded-full bg-gold-gradient px-5 py-2.5 text-xs font-bold text-navy shadow-gold transition hover:opacity-90"
+                >
+                  <Plus className="h-4 w-4" />
+                  Add Category
+                </button>
+              </div>
+              <table className={tableCls}>
+                <thead>
+                  <tr>
+                    <th>Category</th>
+                    <th>Slug / ID</th>
+                    <th>Commission</th>
+                    <th>Order</th>
+                    <th>Products</th>
+                    <th>Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(dbCategories.length > 0
+                    ? dbCategories
+                    : catalogCategories.map((c) => ({
+                        id: c.id,
+                        name: c.name,
+                        slug: c.id,
+                        image: c.image,
+                        commissionRate: c.commissionRate ?? 10,
+                        displayOrder: c.displayOrder ?? 0,
+                        productCount: c.productCount ?? 0,
+                      }))
+                  )
+                    .filter(
+                      (c) =>
+                        !catSearch.trim() ||
+                        c.name.toLowerCase().includes(catSearch.toLowerCase()),
+                    )
+                    .map((cat) => (
+                      <tr key={cat.id}>
+                        <td className="flex items-center gap-3">
+                          {cat.image && (
+                            <img
+                              src={cat.image}
+                              alt=""
+                              className="h-9 w-9 rounded-lg bg-muted object-cover"
+                            />
+                          )}
+                          <span className="font-semibold">{cat.name}</span>
+                        </td>
+                        <td className="font-mono text-xs text-muted-foreground">{cat.id}</td>
+                        <td>{cat.commissionRate}%</td>
+                        <td>{cat.displayOrder}</td>
+                        <td>{cat.productCount}</td>
+                        <td>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCatModal({
+                                  mode: "edit",
+                                  id: cat.id,
+                                  name: cat.name,
+                                  image: cat.image || img.watch,
+                                  commissionRate: String(cat.commissionRate),
+                                  displayOrder: String(cat.displayOrder),
+                                })
+                              }
+                              aria-label="Edit category"
+                              className="rounded-lg border border-border p-1.5 hover:border-gold"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const res = await deleteCategoryFn({ data: cat.id });
+                                if (res.success) {
+                                  const next = dbCategories.filter((x) => x.id !== cat.id);
+                                  setDbCategories(next);
+                                  useStore.getState().setCatalogCategories(
+                                    next.map((c) => ({
+                                      id: c.id,
+                                      name: c.name,
+                                      image: c.image || img.watch,
+                                      commissionRate: c.commissionRate,
+                                      displayOrder: c.displayOrder,
+                                      productCount: c.productCount,
+                                    })),
+                                  );
+                                  toast.success(`Removed category "${cat.name}"`);
+                                } else {
+                                  if (dbCategories.length === 0) {
+                                    useStore.getState().setCatalogCategories(
+                                      catalogCategories.filter((x) => x.id !== cat.id),
+                                    );
+                                    toast.info(`Removed "${cat.name}" locally`);
+                                  } else {
+                                    toast.error(res.error || "Could not delete category");
+                                  }
+                                }
+                              }}
+                              aria-label="Delete category"
+                              className="rounded-lg border border-border p-1.5 text-sale hover:bg-sale/10"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </Panel>
+          )}
+        </div>
+      )}
+
+      {catModal && (
+        <div
+          className="fixed inset-0 z-50 grid place-items-center bg-navy/50 p-4 backdrop-blur-sm"
+          onClick={() => setCatModal(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-3xl bg-card p-6 shadow-luxe"
+          >
+            <div className="mb-4 flex items-center justify-between">
+              <h3 className="font-display text-2xl">
+                {catModal.mode === "add" ? "Add Category" : "Edit Category"}
+              </h3>
+              <button onClick={() => setCatModal(null)} aria-label="Close">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!catModal.name.trim()) return;
+                const commissionRate = Math.max(0, Math.min(50, Number(catModal.commissionRate) || 10));
+                const displayOrder = Math.max(0, Number(catModal.displayOrder) || 0);
+
+                if (catModal.mode === "add") {
+                  const res = await createCategoryFn({
+                    data: {
+                      name: catModal.name.trim(),
+                      image: catModal.image.trim(),
+                      commissionRate,
+                      displayOrder,
+                    },
+                  });
+                  if (res.success && res.category) {
+                    const fresh = await fetchCategoriesFn().catch(() => []);
+                    if (fresh.length) {
+                      setDbCategories(fresh);
+                      useStore.getState().setCatalogCategories(
+                        fresh.map((c) => ({
+                          id: c.id,
+                          name: c.name,
+                          image: c.image || img.watch,
+                          commissionRate: c.commissionRate,
+                          displayOrder: c.displayOrder,
+                          productCount: c.productCount,
+                        })),
+                      );
+                    }
+                    toast.success(`Category "${catModal.name}" added to MySQL!`);
+                  } else {
+                    const slug = catModal.name
+                      .trim()
+                      .toLowerCase()
+                      .replace(/[^a-z0-9]+/g, "-")
+                      .replace(/(^-|-$)/g, "");
+                    useStore.getState().setCatalogCategories([
+                      ...catalogCategories,
+                      {
+                        id: slug || `cat-${Date.now()}`,
+                        name: catModal.name.trim(),
+                        image: catModal.image.trim() || img.watch,
+                        commissionRate,
+                        displayOrder,
+                        productCount: 0,
+                      },
+                    ]);
+                    toast.info(`Category "${catModal.name}" added locally`);
+                  }
+                } else if (catModal.id) {
+                  const ok = await updateCategoryFn({
+                    data: {
+                      id: catModal.id,
+                      name: catModal.name.trim(),
+                      image: catModal.image.trim(),
+                      commissionRate,
+                      displayOrder,
+                    },
+                  });
+                  if (ok) {
+                    const fresh = await fetchCategoriesFn().catch(() => []);
+                    if (fresh.length) {
+                      setDbCategories(fresh);
+                      useStore.getState().setCatalogCategories(
+                        fresh.map((c) => ({
+                          id: c.id,
+                          name: c.name,
+                          image: c.image || img.watch,
+                          commissionRate: c.commissionRate,
+                          displayOrder: c.displayOrder,
+                          productCount: c.productCount,
+                        })),
+                      );
+                    }
+                    toast.success(`Category "${catModal.name}" updated!`);
+                  } else {
+                    useStore.getState().setCatalogCategories(
+                      catalogCategories.map((c) =>
+                        c.id === catModal.id
+                          ? {
+                              ...c,
+                              name: catModal.name.trim(),
+                              image: catModal.image.trim() || c.image,
+                              commissionRate,
+                              displayOrder,
+                            }
+                          : c,
+                      ),
+                    );
+                    toast.info(`Category "${catModal.name}" updated locally`);
+                  }
+                }
+                setCatModal(null);
+              }}
+              className="space-y-3"
+            >
+              <label className="block text-sm">
+                <span className="mb-1 block text-muted-foreground">Category Name *</span>
+                <input
+                  required
+                  value={catModal.name}
+                  onChange={(e) => setCatModal({ ...catModal, name: e.target.value })}
+                  placeholder="e.g. Watches & Jewellery"
+                  className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                />
+              </label>
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block text-sm">
+                  <span className="mb-1 block text-muted-foreground">Commission (%)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={50}
+                    value={catModal.commissionRate}
+                    onChange={(e) => setCatModal({ ...catModal, commissionRate: e.target.value })}
+                    className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                  />
+                </label>
+                <label className="block text-sm">
+                  <span className="mb-1 block text-muted-foreground">Display Order</span>
+                  <input
+                    type="number"
+                    min={0}
+                    value={catModal.displayOrder}
+                    onChange={(e) => setCatModal({ ...catModal, displayOrder: e.target.value })}
+                    className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                  />
+                </label>
+              </div>
+              <label className="block text-sm">
+                <span className="mb-1 block text-muted-foreground">Image URL</span>
+                <input
+                  value={catModal.image}
+                  onChange={(e) => setCatModal({ ...catModal, image: e.target.value })}
+                  className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                />
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                {([
+                  ["Watch", img.watch],
+                  ["Dress", img.dress],
+                  ["Headphones", img.headphones],
+                  ["Lamp", img.lamp],
+                  ["Beauty", img.beauty],
+                  ["Sneaker", img.sneaker],
+                ] as const).map(([label, src]) => (
+                  <button
+                    type="button"
+                    key={label}
+                    onClick={() => setCatModal({ ...catModal, image: src })}
+                    className={cn(
+                      "flex items-center gap-1 rounded-lg border p-1 pr-2 text-[11px]",
+                      catModal.image === src ? "border-gold bg-gold/10 font-semibold" : "border-border",
+                    )}
+                  >
+                    <img src={src} alt={label} className="h-5 w-5 rounded object-cover" />
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="flex justify-end gap-2 pt-3">
+                <button
+                  type="button"
+                  onClick={() => setCatModal(null)}
+                  className="rounded-full border border-border px-4 py-2 text-xs font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="rounded-full bg-gold-gradient px-5 py-2 text-xs font-bold text-navy shadow-gold"
+                >
+                  {catModal.mode === "add" ? "Create Category" : "Save Category"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {editProd && (
+        <div
+          className="fixed inset-0 z-50 grid place-items-center bg-navy/50 p-4 backdrop-blur-sm"
+          onClick={() => setEditProd(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-3xl bg-card p-6 shadow-luxe"
+          >
+            <div className="mb-4 flex items-center justify-between">
+              <h3 className="font-display text-2xl">Edit Product</h3>
+              <button onClick={() => setEditProd(null)} aria-label="Close">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const ok = await updateAdminProductFn({
+                  data: {
+                    productId: editProd.id,
+                    name: editProd.name,
+                    price: Number(editProd.price),
+                    mrp: Number(editProd.mrp) || Number(editProd.price),
+                    stock: Number(editProd.stock),
+                    status: editProd.status,
+                  },
+                });
+                if (ok) {
+                  await loadAdminData();
+                  const fresh = await fetchProductsFn().catch(() => []);
+                  if (fresh.length) useStore.getState().setCatalog(fresh);
+                  toast.success("Product updated in MySQL!");
+                } else {
+                  toast.info("Product updated locally");
+                }
+                setEditProd(null);
+              }}
+              className="space-y-3"
+            >
+              <label className="block text-sm">
+                <span className="mb-1 block text-muted-foreground">Name</span>
+                <input
+                  required
+                  value={editProd.name}
+                  onChange={(e) => setEditProd({ ...editProd, name: e.target.value })}
+                  className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                />
+              </label>
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block text-sm">
+                  <span className="mb-1 block text-muted-foreground">Price (₹)</span>
+                  <input
+                    required
+                    type="number"
+                    min={1}
+                    value={editProd.price}
+                    onChange={(e) => setEditProd({ ...editProd, price: e.target.value })}
+                    className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                  />
+                </label>
+                <label className="block text-sm">
+                  <span className="mb-1 block text-muted-foreground">MRP (₹)</span>
+                  <input
+                    required
+                    type="number"
+                    min={1}
+                    value={editProd.mrp}
+                    onChange={(e) => setEditProd({ ...editProd, mrp: e.target.value })}
+                    className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                  />
+                </label>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block text-sm">
+                  <span className="mb-1 block text-muted-foreground">Stock</span>
+                  <input
+                    required
+                    type="number"
+                    min={0}
+                    value={editProd.stock}
+                    onChange={(e) => setEditProd({ ...editProd, stock: e.target.value })}
+                    className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                  />
+                </label>
+                <label className="block text-sm">
+                  <span className="mb-1 block text-muted-foreground">Status</span>
+                  <select
+                    value={editProd.status}
+                    onChange={(e) =>
+                      setEditProd({
+                        ...editProd,
+                        status: e.target.value as "Active" | "Draft" | "Archived",
+                      })
+                    }
+                    className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                  >
+                    <option value="Active">Active</option>
+                    <option value="Draft">Draft</option>
+                    <option value="Archived">Archived</option>
+                  </select>
+                </label>
+              </div>
+              <div className="flex justify-end gap-2 pt-3">
+                <button
+                  type="button"
+                  onClick={() => setEditProd(null)}
+                  className="rounded-full border border-border px-4 py-2 text-xs font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="rounded-full bg-gold-gradient px-5 py-2 text-xs font-bold text-navy shadow-gold"
+                >
+                  Save Changes
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {detailOrder && (
+        <div
+          className="fixed inset-0 z-50 grid place-items-center bg-navy/50 p-4 backdrop-blur-sm"
+          onClick={() => setDetailOrder(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-xl rounded-3xl bg-card p-6 shadow-luxe"
+          >
+            <div className="mb-4 flex items-center justify-between border-b border-border pb-3">
+              <div>
+                <h3 className="font-display text-2xl">Order {detailOrder.id}</h3>
+                <p className="text-xs text-muted-foreground">
+                  {detailOrder.customer} · {detailOrder.date}
+                </p>
+              </div>
+              <button onClick={() => setDetailOrder(null)} aria-label="Close">
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="mb-4 grid grid-cols-2 gap-3 rounded-2xl bg-muted/40 p-3 text-xs">
+              <div>
+                <p className="text-muted-foreground">Delivery Address</p>
+                <p className="font-semibold">{detailOrder.deliveryAddress || "N/A"}</p>
+              </div>
+              <div>
+                <p className="text-muted-foreground">Payment</p>
+                <p className="font-semibold uppercase">
+                  {detailOrder.paymentMethod} · {detailOrder.paymentStatus}
+                </p>
+              </div>
+            </div>
+            {loadingDetail ? (
+              <p className="py-6 text-center text-xs text-muted-foreground">Loading items...</p>
+            ) : detailItems.length > 0 ? (
+              <table className={tableCls}>
+                <thead>
+                  <tr>
+                    <th>Item</th>
+                    <th>Vendor</th>
+                    <th>Qty</th>
+                    <th>Total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {detailItems.map((it) => (
+                    <tr key={it.id}>
+                      <td>
+                        <p className="font-medium">{it.productName}</p>
+                        {it.variant && (
+                          <p className="text-[11px] text-muted-foreground">{it.variant}</p>
+                        )}
+                      </td>
+                      <td className="text-xs">{it.vendorName}</td>
+                      <td>{it.quantity}</td>
+                      <td className="font-semibold">{inr(it.unitPrice * it.quantity)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <p className="py-4 text-center text-xs text-muted-foreground">
+                Total: <b>{inr(detailOrder.total)}</b> (No line items in DB for this order)
+              </p>
+            )}
+          </div>
+        </div>
       )}
 
       {addOpen && (
@@ -926,7 +1933,7 @@ function Admin() {
                     }
                     className="w-full rounded-xl border border-border bg-background px-4 py-2.5 text-sm capitalize"
                   >
-                    {categories.map((c) => (
+                    {(dbCategories.length > 0 ? dbCategories : catalogCategories).map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.name}
                       </option>
@@ -1195,32 +2202,133 @@ function Admin() {
       )}
 
       {tab === "coupons" && (
-        <Panel title="Promotional Coupons (MySQL `coupons`)">
-          <div className="grid gap-3 sm:grid-cols-2">
-            {coupons.map((c, i) => (
-              <div
-                key={c.code}
-                className="flex items-center justify-between rounded-2xl border border-border bg-card p-4"
+        <div className="space-y-6">
+          <Panel title="Create Promotional Coupon">
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!couponForm.code.trim() || !couponForm.label.trim()) return;
+                const code = couponForm.code.trim().toUpperCase();
+                const pct = Number(couponForm.pct);
+                const minSpend = Number(couponForm.minSpend) || 0;
+                const res = await createCouponFn({
+                  data: {
+                    code,
+                    pct,
+                    minSpend,
+                    label: couponForm.label.trim(),
+                    ...(couponForm.expiresAt ? { expiresAt: couponForm.expiresAt } : {}),
+                  },
+                });
+                if (res.success) {
+                  await loadAdminData();
+                  toast.success(`Coupon ${code} saved to MySQL`);
+                } else {
+                  setCoupons((prev) => [
+                    ...prev.filter((c) => c.code !== code),
+                    { code, pct, min: minSpend, label: couponForm.label.trim(), active: true },
+                  ]);
+                  toast.info(`Coupon ${code} added locally`);
+                }
+                setCouponForm({ code: "", pct: "15", minSpend: "1000", label: "", expiresAt: "" });
+              }}
+              className="grid gap-3 sm:grid-cols-5"
+            >
+              <input
+                required
+                value={couponForm.code}
+                onChange={(e) => setCouponForm({ ...couponForm, code: e.target.value })}
+                placeholder="CODE (e.g. DIWALI25)"
+                className="rounded-xl border border-border bg-background px-3 py-2 text-xs uppercase"
+              />
+              <input
+                required
+                type="number"
+                min={1}
+                max={90}
+                value={couponForm.pct}
+                onChange={(e) => setCouponForm({ ...couponForm, pct: e.target.value })}
+                placeholder="Discount %"
+                className="rounded-xl border border-border bg-background px-3 py-2 text-xs"
+              />
+              <input
+                type="number"
+                min={0}
+                value={couponForm.minSpend}
+                onChange={(e) => setCouponForm({ ...couponForm, minSpend: e.target.value })}
+                placeholder="Min Spend ₹"
+                className="rounded-xl border border-border bg-background px-3 py-2 text-xs"
+              />
+              <input
+                required
+                value={couponForm.label}
+                onChange={(e) => setCouponForm({ ...couponForm, label: e.target.value })}
+                placeholder="Label (e.g. 25% off festive)"
+                className="rounded-xl border border-border bg-background px-3 py-2 text-xs"
+              />
+              <button
+                type="submit"
+                className="rounded-full bg-gold-gradient px-4 py-2 text-xs font-bold text-navy shadow-gold"
               >
-                <div>
-                  <p className="font-mono font-bold text-foreground">{c.code}</p>
-                  <p className="text-xs text-muted-foreground">{c.label}</p>
+                + Add Coupon
+              </button>
+            </form>
+          </Panel>
+
+          <Panel title="Promotional Coupons (MySQL `coupons`)">
+            <div className="grid gap-3 sm:grid-cols-2">
+              {coupons.map((c, i) => (
+                <div
+                  key={c.code}
+                  className="flex items-center justify-between rounded-2xl border border-border bg-card p-4"
+                >
+                  <div>
+                    <p className="font-mono font-bold text-foreground">
+                      {c.code}{" "}
+                      <span className="ml-1 text-xs font-normal text-gold-deep">({c.pct}% off)</span>
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {c.label} · Min ₹{c.min.toLocaleString("en-IN")}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <input
+                      type="checkbox"
+                      checked={c.active}
+                      onChange={async () => {
+                        const nextActive = !c.active;
+                        setCoupons(
+                          coupons.map((x, j) => (j === i ? { ...x, active: nextActive } : x)),
+                        );
+                        const ok = await toggleCouponFn({
+                          data: { code: c.code, isActive: nextActive },
+                        });
+                        toast(
+                          ok
+                            ? `${c.code} ${nextActive ? "enabled" : "disabled"} in MySQL`
+                            : `${c.code} updated locally`,
+                        );
+                      }}
+                      className="h-4 w-4 accent-gold"
+                    />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const ok = await deleteCouponFn({ data: c.code });
+                        setCoupons((prev) => prev.filter((x) => x.code !== c.code));
+                        toast.success(ok ? `Deleted ${c.code} from MySQL` : `Removed ${c.code}`);
+                      }}
+                      aria-label="Delete coupon"
+                      className="text-muted-foreground hover:text-sale"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
                 </div>
-                <input
-                  type="checkbox"
-                  checked={c.active}
-                  onChange={async () => {
-                    const nextActive = !c.active;
-                    setCoupons(coupons.map((x, j) => (j === i ? { ...x, active: nextActive } : x)));
-                    const ok = await toggleCouponFn({ data: { code: c.code, isActive: nextActive } });
-                    toast(ok ? `${c.code} ${nextActive ? "enabled" : "disabled"} in MySQL` : `${c.code} updated locally`);
-                  }}
-                  className="h-4 w-4 accent-gold"
-                />
-              </div>
-            ))}
-          </div>
-        </Panel>
+              ))}
+            </div>
+          </Panel>
+        </div>
       )}
     </DashShell>
   );
@@ -1229,12 +2337,14 @@ function Admin() {
 function OrderTable({
   rows,
   onStatusChange,
+  onViewDetails,
 }: {
   rows: (typeof demoOrders)[number][];
   onStatusChange: (
     orderId: string,
     status: "Processing" | "Shipped" | "Out for delivery" | "Delivered" | "Cancelled",
   ) => void;
+  onViewDetails: (orderId: string) => void;
 }) {
   return (
     <div className="overflow-x-auto">
@@ -1245,12 +2355,13 @@ function OrderTable({
             <th>Customer</th>
             <th>Amount</th>
             <th>Status</th>
+            <th>Details</th>
           </tr>
         </thead>
         <tbody>
-          {rows.slice(0, 10).map((r) => (
+          {rows.map((r) => (
             <tr key={r.id}>
-              <td className="font-medium">{r.id}</td>
+              <td className="font-mono text-xs font-medium">{r.id}</td>
               <td>{r.customer}</td>
               <td className="font-bold">{inr(r.amount)}</td>
               <td>
@@ -1277,6 +2388,15 @@ function OrderTable({
                     ),
                   )}
                 </select>
+              </td>
+              <td>
+                <button
+                  type="button"
+                  onClick={() => onViewDetails(r.id)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1 text-xs font-medium hover:border-gold"
+                >
+                  <Eye className="h-3.5 w-3.5" /> View
+                </button>
               </td>
             </tr>
           ))}
