@@ -21,13 +21,13 @@ export const Route = createFileRoute("/shop")({
   }),
   head: () => ({
     meta: [
-      { title: "Shop All — Nexora" },
+      { title: "Shop All — Gujju ni Dukan" },
       {
         name: "description",
         content:
           "Browse premium products from verified sellers with filters for price, brand, rating and more.",
       },
-      { property: "og:title", content: "Shop All — Nexora" },
+      { property: "og:title", content: "Shop All — Gujju ni Dukan" },
       { property: "og:description", content: "Premium products from verified sellers." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },

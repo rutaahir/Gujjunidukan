@@ -50,13 +50,13 @@ export const Route = createFileRoute("/account")({
   }),
   head: () => ({
     meta: [
-      { title: "My Account — Nexora" },
+      { title: "My Account — Gujju ni Dukan" },
       {
         name: "description",
-        content: "Manage orders, wishlist, addresses and preferences on Nexora.",
+        content: "Manage orders, wishlist, addresses and preferences on Gujju ni Dukan.",
       },
-      { property: "og:title", content: "My Account — Nexora" },
-      { property: "og:description", content: "Your Nexora account." },
+      { property: "og:title", content: "My Account — Gujju ni Dukan" },
+      { property: "og:description", content: "your Gujju ni Dukan account." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],
@@ -311,7 +311,7 @@ function Account() {
         </div>
         <div>
           <p className="text-xs uppercase tracking-widest text-gold-soft">
-            Nexora {user?.tier || "Gold"} Member {user?.role ? `(${user.role})` : ""}
+            Gujju ni Dukan {user?.tier || "Gold"} Member {user?.role ? `(${user.role})` : ""}
           </p>
           <h1 className="font-display text-4xl">
             Hello, {profile.name ? profile.name.split(" ")[0] : "Customer"}

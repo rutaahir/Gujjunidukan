@@ -10,13 +10,13 @@ import { submitSellerAppFn } from "@/lib/api";
 export const Route = createFileRoute("/seller")({
   head: () => ({
     meta: [
-      { title: "Become a Seller — Nexora" },
+      { title: "Become a Seller — Gujju ni Dukan" },
       {
         name: "description",
-        content: "Open your premium store on Nexora and reach millions of customers worldwide.",
+        content: "Open your premium store on Gujju ni Dukan and reach millions of customers worldwide.",
       },
-      { property: "og:title", content: "Become a Seller — Nexora" },
-      { property: "og:description", content: "Sell on Nexora's global marketplace." },
+      { property: "og:title", content: "Become a Seller — Gujju ni Dukan" },
+      { property: "og:description", content: "Sell on Gujju ni Dukan's global marketplace." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],
@@ -39,7 +39,7 @@ function Seller() {
         <div className="relative mx-auto grid max-w-[1440px] gap-12 px-4 md:px-10 lg:grid-cols-2">
           <Reveal>
             <p className="text-xs font-bold uppercase tracking-[0.3em] text-gold-soft">
-              Partner with Nexora
+              Partner with Gujju ni Dukan
             </p>
             <h1 className="mt-4 font-display text-6xl leading-tight">
               Your brand,

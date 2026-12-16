@@ -12,13 +12,13 @@ import { useCartGroups } from "@/lib/use-cart";
 export const Route = createFileRoute("/cart")({
   head: () => ({
     meta: [
-      { title: "Shopping Bag — Nexora" },
+      { title: "Shopping Bag — Gujju ni Dukan" },
       {
         name: "description",
-        content: "Review your Nexora shopping bag, apply coupons and check out.",
+        content: "Review your Gujju ni Dukan shopping bag, apply coupons and check out.",
       },
-      { property: "og:title", content: "Shopping Bag — Nexora" },
-      { property: "og:description", content: "Your Nexora shopping bag." },
+      { property: "og:title", content: "Shopping Bag — Gujju ni Dukan" },
+      { property: "og:description", content: "your Gujju ni Dukan shopping bag." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],

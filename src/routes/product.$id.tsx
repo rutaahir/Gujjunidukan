@@ -32,14 +32,14 @@ export const Route = createFileRoute("/product/$id")({
   head: ({ loaderData }) => ({
     meta: loaderData
       ? [
-          { title: `${loaderData.name} — Nexora` },
+          { title: `${loaderData.name} — Gujju ni Dukan` },
           { name: "description", content: loaderData.description },
-          { property: "og:title", content: `${loaderData.name} — Nexora` },
+          { property: "og:title", content: `${loaderData.name} — Gujju ni Dukan` },
           { property: "og:description", content: loaderData.description },
           { property: "og:type", content: "product" },
           { name: "twitter:card", content: "summary_large_image" },
         ]
-      : [{ title: "Product not found — Nexora" }, { name: "robots", content: "noindex" }],
+      : [{ title: "Product not found — Gujju ni Dukan" }, { name: "robots", content: "noindex" }],
   }),
   component: ProductPage,
 });
@@ -92,7 +92,7 @@ function ProductPage() {
   const [questions, setQuestions] = useState([
     {
       q: "Does it come with a warranty?",
-      a: "Yes — 1 year manufacturer warranty plus Nexora Assurance.",
+      a: "Yes — 1 year manufacturer warranty plus Gujju ni Dukan Assurance.",
     },
   ]);
   const [newQ, setNewQ] = useState("");
@@ -463,7 +463,7 @@ function ProductPage() {
                 <p>{p.description}</p>
                 <p>
                   Crafted for those who notice the details. Every {p.brand} piece is inspected by
-                  hand before it leaves the atelier and ships in signature Nexora packaging.
+                  hand before it leaves the atelier and ships in signature Gujju ni Dukan packaging.
                 </p>
               </div>
             )}
@@ -576,7 +576,7 @@ function ProductPage() {
                   ) : (
                     <div className="flex items-center justify-between rounded-2xl bg-muted/50 p-4">
                       <p className="text-xs text-muted-foreground">
-                        Please sign in with your Nexora account to publish a verified buyer review.
+                        Please sign in with your Gujju ni Dukan account to publish a verified buyer review.
                       </p>
                       <button
                         type="button"

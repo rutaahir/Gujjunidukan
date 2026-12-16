@@ -29,17 +29,17 @@ export const Route = createFileRoute("/vendor/$id")({
   head: ({ loaderData }) => ({
     meta: loaderData
       ? [
-          { title: `${loaderData.name} Store — Nexora` },
+          { title: `${loaderData.name} Store — Gujju ni Dukan` },
           {
             name: "description",
-            content: `${loaderData.tagline}. Shop ${loaderData.name} on Nexora.`,
+            content: `${loaderData.tagline}. Shop ${loaderData.name} on Gujju ni Dukan.`,
           },
-          { property: "og:title", content: `${loaderData.name} — Nexora` },
+          { property: "og:title", content: `${loaderData.name} — Gujju ni Dukan` },
           { property: "og:description", content: loaderData.tagline },
           { property: "og:type", content: "website" },
           { name: "twitter:card", content: "summary_large_image" },
         ]
-      : [{ title: "Store not found — Nexora" }, { name: "robots", content: "noindex" }],
+      : [{ title: "Store not found — Gujju ni Dukan" }, { name: "robots", content: "noindex" }],
   }),
   component: VendorStore,
 });
@@ -71,7 +71,7 @@ function VendorStore() {
             <div>
               {v.owner && (
                 <p className="mb-2 flex items-center gap-1 text-xs font-bold uppercase tracking-widest text-gold-soft">
-                  <Crown className="h-3 w-3" /> Official Nexora Store
+                  <Crown className="h-3 w-3" /> Official Gujju ni Dukan Store
                 </p>
               )}
               <h1 className="flex items-center gap-3 font-display text-5xl md:text-6xl">

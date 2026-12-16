@@ -104,13 +104,13 @@ type K = (typeof items)[number][0];
 export const Route = createFileRoute("/admin")({
   head: () => ({
     meta: [
-      { title: "Admin Console — Nexora" },
+      { title: "Admin Console — Gujju ni Dukan" },
       {
         name: "description",
-        content: "Nexora platform control panel: vendors, commission, revenue and payouts.",
+        content: "Gujju ni Dukan Platform control panel: vendors, commission, revenue and payouts.",
       },
-      { property: "og:title", content: "Admin Console — Nexora" },
-      { property: "og:description", content: "Nexora platform controls." },
+      { property: "og:title", content: "Admin Console — Gujju ni Dukan" },
+      { property: "og:description", content: "Gujju ni Dukan Platform controls." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],
@@ -173,7 +173,7 @@ function Admin() {
   const [prodForm, setProdForm] = useState({
     vendorId: "nexora",
     name: "",
-    brand: "Nexora Originals",
+    brand: "Gujju ni Dukan Originals",
     category: "electronics" as CategoryId,
     description: "",
     price: "",
@@ -340,7 +340,7 @@ function Admin() {
           price: priceNum,
           mrp: mrpNum,
           stock: stockNum,
-          brand: prodForm.brand.trim() || "Nexora Originals",
+          brand: prodForm.brand.trim() || "Gujju ni Dukan Originals",
           image: finalImage,
           colors: prodForm.colors,
           sizes: prodForm.sizes,
@@ -359,7 +359,7 @@ function Admin() {
     const newProduct: Product = {
       id: createdId,
       name: prodForm.name.trim(),
-      brand: prodForm.brand.trim() || "Nexora Originals",
+      brand: prodForm.brand.trim() || "Gujju ni Dukan Originals",
       vendorId: prodForm.vendorId,
       category: prodForm.category,
       price: priceNum,
@@ -372,7 +372,7 @@ function Admin() {
       colors: prodForm.colors.length ? prodForm.colors : ["Obsidian"],
       ...(prodForm.sizes.length ? { sizes: prodForm.sizes } : {}),
       specs: {
-        Brand: prodForm.brand.trim() || "Nexora Originals",
+        Brand: prodForm.brand.trim() || "Gujju ni Dukan Originals",
         Category: prodForm.category,
       },
       ...(prodForm.tag.trim() ? { tag: prodForm.tag.trim() } : {}),
@@ -413,7 +413,7 @@ function Admin() {
     setProdForm({
       vendorId: "nexora",
       name: "",
-      brand: "Nexora Originals",
+      brand: "Gujju ni Dukan Originals",
       category: "electronics",
       description: "",
       price: "",
@@ -486,7 +486,7 @@ function Admin() {
 
   return (
     <DashShell
-      title="Nexora · Platform Control"
+      title="Gujju ni Dukan · Platform Control"
       role="Super Admin Console"
       items={items}
       active={tab}

@@ -61,7 +61,7 @@ export function AuthModal() {
         user: {
           id: "usr_admin_1",
           email: "admin@nexora.com",
-          fullName: "Nexora Super Admin",
+          fullName: "Gujju ni Dukan Super Admin",
           phone: "9876543212",
           role: "admin" as const,
           tier: "Platinum" as const,
@@ -168,7 +168,7 @@ export function AuthModal() {
           login(res.user, res.token);
           useStore.getState().recordLocalUser(res.user, form.password);
           setForm({ fullName: "", email: "", password: "", phone: "", role: "customer" });
-          toast.success(`Welcome to Nexora, ${res.user.fullName.split(" ")[0]}!`);
+          toast.success(`Welcome to Gujju ni Dukan, ${res.user.fullName.split(" ")[0]}!`);
           setAuthModalOpen(false);
           return;
         }
@@ -196,7 +196,7 @@ export function AuthModal() {
           useStore.getState().recordLocalUser(newUser, form.password);
           login(newUser, "demo_token_valid");
           setForm({ fullName: "", email: "", password: "", phone: "", role: "customer" });
-          toast.success(`Welcome to Nexora, ${newUser.fullName.split(" ")[0]}! (Local Mode)`);
+          toast.success(`Welcome to Gujju ni Dukan, ${newUser.fullName.split(" ")[0]}! (Local Mode)`);
           setAuthModalOpen(false);
           return;
         }
@@ -240,9 +240,13 @@ export function AuthModal() {
             </button>
 
             <div className="text-center">
-              <span className="font-display text-4xl text-gold-gradient">N</span>
-              <h2 className="mt-2 font-display text-2xl font-bold">
-                {mode === "login" ? "Sign In to Nexora" : "Create your Account"}
+              <img
+                src="/logo.png"
+                alt="Gujju ni Dukan"
+                className="mx-auto h-16 w-auto object-contain"
+              />
+              <h2 className="mt-3 font-display text-2xl font-bold">
+                {mode === "login" ? "Sign In to Gujju ni Dukan" : "Create your Account"}
               </h2>
               <p className="mt-1 text-xs text-muted-foreground">
                 {mode === "login"

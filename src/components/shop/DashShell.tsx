@@ -23,10 +23,16 @@ export function DashShell<K extends string>({
   const label = items.find((i) => i[0] === active)?.[2];
   const side = (
     <aside className="flex h-full w-64 flex-col bg-sidebar p-5 text-sidebar-foreground">
-      <Link to="/" className="flex items-center gap-2">
-        <span className="font-display text-4xl text-gold-gradient">N</span>
+      <Link to="/" className="flex items-center gap-2.5">
+        <span className="h-10 w-10 shrink-0 overflow-hidden rounded-full">
+          <img
+            src="/favicon.jpg"
+            alt="Gujju ni Dukan"
+            className="h-full w-full scale-110 object-cover"
+          />
+        </span>
         <span>
-          <span className="block font-display text-xl">Nexora</span>
+          <span className="block font-display text-lg leading-tight">Gujju ni Dukan</span>
           <span className="block text-[10px] uppercase tracking-widest text-gold-soft">{role}</span>
         </span>
       </Link>

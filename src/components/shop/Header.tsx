@@ -33,23 +33,19 @@ const nav: { label: string; cat?: string; hot?: boolean; to?: "/" | "/deals" }[]
 
 export function Logo({ light = false }: { light?: boolean }) {
   return (
-    <Link to="/" className="flex items-center gap-2.5">
-      <span className="font-display text-5xl leading-none text-gold-gradient">N</span>
-      <span className="leading-tight">
-        <span
-          className={cn("block font-display text-2xl", light ? "text-pearl" : "text-foreground")}
-        >
-          Nexora
-        </span>
-        <span
-          className={cn(
-            "block text-[11px] tracking-wide",
-            light ? "text-pearl/70" : "text-muted-foreground",
-          )}
-        >
-          Shop Beyond Limits
-        </span>
-      </span>
+    <Link to="/" className="flex items-center gap-2 shrink-0">
+      <div
+        className={cn(
+          "flex items-center",
+          light && "rounded-2xl bg-pearl/95 px-3 py-1.5 shadow-sm",
+        )}
+      >
+        <img
+          src="/logo.png"
+          alt="Gujju ni Dukan"
+          className="h-14 w-auto max-w-[260px] object-contain"
+        />
+      </div>
     </Link>
   );
 }

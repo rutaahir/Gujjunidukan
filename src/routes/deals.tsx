@@ -10,13 +10,13 @@ import { useStore } from "@/lib/store";
 export const Route = createFileRoute("/deals")({
   head: () => ({
     meta: [
-      { title: "Flash Deals up to 70% off — Nexora" },
+      { title: "Flash Deals up to 70% off — Gujju ni Dukan" },
       {
         name: "description",
         content:
           "Today's exclusive flash deals on premium electronics, fashion and home from verified sellers.",
       },
-      { property: "og:title", content: "Flash Deals — Nexora" },
+      { property: "og:title", content: "Flash Deals — Gujju ni Dukan" },
       { property: "og:description", content: "Up to 70% off, ending tonight." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },

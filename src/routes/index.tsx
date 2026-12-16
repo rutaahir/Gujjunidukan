@@ -31,13 +31,13 @@ import { useCountdown } from "@/lib/use-countdown";
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "Nexora — Dream Bigger, Shop Smarter" },
+      { title: "Gujju ni Dukan — Dream Bigger, Shop Smarter" },
       {
         name: "description",
         content:
-          "Discover premium products from verified sellers, cinematic campaigns and up to 70% off on Nexora.",
+          "Discover premium products from verified sellers, cinematic campaigns and up to 70% off on Gujju ni Dukan.",
       },
-      { property: "og:title", content: "Nexora — Dream Bigger, Shop Smarter" },
+      { property: "og:title", content: "Gujju ni Dukan — Dream Bigger, Shop Smarter" },
       { property: "og:description", content: "Premium multi-vendor shopping with up to 70% off." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
@@ -530,7 +530,7 @@ function Editorial() {
           <div className="absolute inset-0 bg-gradient-to-t from-navy/80 via-transparent" />
           <div className="absolute bottom-0 p-10 text-pearl">
             <p className="text-xs uppercase tracking-[0.3em] text-gold-soft">
-              Maison Elle × Nexora
+              Maison Elle × Gujju ni Dukan
             </p>
             <h3 className="mt-3 font-display text-5xl">Quiet Luxury</h3>
             <p className="mt-2 max-w-sm text-pearl/80">

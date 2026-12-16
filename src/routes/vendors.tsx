@@ -7,13 +7,13 @@ import { fetchVendorsFn } from "@/lib/api";
 export const Route = createFileRoute("/vendors")({
   head: () => ({
     meta: [
-      { title: "Our Sellers — Nexora" },
+      { title: "Our Sellers — Gujju ni Dukan" },
       {
         name: "description",
-        content: "Meet the verified makers and brands selling on the Nexora marketplace.",
+        content: "Meet the verified makers and brands selling on the GUJJU NI DUKAN.",
       },
-      { property: "og:title", content: "Our Sellers — Nexora" },
-      { property: "og:description", content: "Verified makers and brands on Nexora." },
+      { property: "og:title", content: "Our Sellers — Gujju ni Dukan" },
+      { property: "og:description", content: "Verified makers and brands on Gujju ni Dukan." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],

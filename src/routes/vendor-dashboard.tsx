@@ -84,13 +84,13 @@ type K = (typeof items)[number][0];
 export const Route = createFileRoute("/vendor-dashboard")({
   head: () => ({
     meta: [
-      { title: "Seller Dashboard — Nexora" },
+      { title: "Seller Dashboard — Gujju ni Dukan" },
       {
         name: "description",
-        content: "Manage products, orders, inventory and earnings for your Nexora store in real time.",
+        content: "Manage products, orders, inventory and earnings for your Gujju ni Dukan store in real time.",
       },
-      { property: "og:title", content: "Seller Dashboard — Nexora" },
-      { property: "og:description", content: "Nexora seller tools backed by MySQL." },
+      { property: "og:title", content: "Seller Dashboard — Gujju ni Dukan" },
+      { property: "og:description", content: "Gujju ni Dukan seller tools backed by MySQL." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],
@@ -492,7 +492,7 @@ function VendorDash() {
             <div>
               <h2 className="font-display text-2xl">Store Performance</h2>
               <p className="text-xs text-muted-foreground">
-                Live metrics aggregated from MySQL database (`nexora_marketplace`).
+                Live metrics aggregated from MySQL database (`Gujju ni Dukan`).
               </p>
             </div>
             <button
@@ -1491,7 +1491,7 @@ function VendorDash() {
             />
             <Stat
               icon={Percent}
-              label="Nexora Platform Commission"
+              label="Gujju ni Dukan Platform Commission"
               value={inr(stats.platformCommission)}
             />
             <Stat
@@ -1503,7 +1503,7 @@ function VendorDash() {
           </div>
           <Panel title="Commission Terms">
             <p className="text-sm text-muted-foreground leading-relaxed">
-              Nexora collects a transparent platform fee on fulfilled orders to cover customer support,
+              Gujju ni Dukan collects a transparent platform fee on fulfilled orders to cover customer support,
               payment gateway interchange fees, and nationwide logistics infrastructure.
             </p>
           </Panel>

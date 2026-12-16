@@ -14,10 +14,10 @@ import type { AddressRecord } from "@/lib/auth.server";
 export const Route = createFileRoute("/checkout")({
   head: () => ({
     meta: [
-      { title: "Checkout — Nexora" },
-      { name: "description", content: "Secure demo checkout for your Nexora order." },
-      { property: "og:title", content: "Checkout — Nexora" },
-      { property: "og:description", content: "Complete your Nexora order." },
+      { title: "Checkout — Gujju ni Dukan" },
+      { name: "description", content: "Secure demo checkout for your Gujju ni Dukan order." },
+      { property: "og:title", content: "Checkout — Gujju ni Dukan" },
+      { property: "og:description", content: "Complete your Gujju ni Dukan order." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],
@@ -183,7 +183,7 @@ function Checkout() {
               onClick={() => {
                 const invoiceContent = `
 =========================================
-            NEXORA MARKETPLACE
+            GUJJU NI DUKAN
         TAX INVOICE & ORDER SUMMARY
 =========================================
 Order ID:       ${completed.id}
@@ -209,8 +209,8 @@ Delivery:       ${completed.shipping ? inr(completed.shipping) : "Free"}
 Incl. GST (18%): ${inr(Math.round((completed.total * 18) / 118))}
 TOTAL AMOUNT:   ${inr(completed.total)}
 =========================================
-Thank you for shopping on Nexora!
-Questions? Contact support@nexora.shop
+Thank you for shopping on Gujju ni Dukan!
+Questions? Contact support@gujjunidukan.shop
 =========================================
 `;
                 const blob = new Blob([invoiceContent], { type: "text/plain" });
@@ -400,7 +400,7 @@ Questions? Contact support@nexora.shop
                   {pay === "card" && (
                     <div className="relative mt-4 h-48 overflow-hidden rounded-3xl bg-navy-gradient p-6 text-pearl shadow-luxe">
                       <div className="absolute -right-10 -top-10 h-40 w-40 rounded-full bg-gold/30 blur-2xl" />
-                      <p className="font-display text-xl">Nexora Black</p>
+                      <p className="font-display text-xl">Gujju ni Dukan Black</p>
                       <p className="mt-10 font-mono text-xl tracking-widest">4242 4242 4242 4242</p>
                       <p className="mt-4 text-xs text-pearl/60">
                         {addr.name.toUpperCase()} · 12/29

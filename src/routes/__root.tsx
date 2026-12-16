@@ -91,28 +91,28 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Nexora — Shop Beyond Limits" },
+      { title: "Gujju ni Dukan — Shop Beyond Limits" },
       {
         name: "description",
         content:
-          "Nexora is a premium multi-vendor marketplace for fashion, electronics, home and beauty.",
+          "Gujju ni Dukan is a premium multi-vendor marketplace for fashion, electronics, home and beauty.",
       },
-      { name: "author", content: "Nexora" },
-      { property: "og:title", content: "Nexora — Shop Beyond Limits" },
+      { name: "author", content: "Gujju ni Dukan" },
+      { property: "og:title", content: "Gujju ni Dukan — Shop Beyond Limits" },
       {
         property: "og:description",
         content: "A premium multi-vendor marketplace for fashion, electronics, home and beauty.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
-      { name: "twitter:site", content: "@Lovable" },
     ],
     links: [
       {
         rel: "stylesheet",
         href: appCss,
       },
-      { rel: "icon", href: "/favicon.ico", type: "image/x-icon" },
+      { rel: "icon", href: "/favicon.jpg", type: "image/jpeg" },
+      { rel: "apple-touch-icon", href: "/favicon.jpg" },
       { rel: "preconnect", href: "https://fonts.googleapis.com" },
       { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
       {
@@ -182,7 +182,7 @@ function RootComponent() {
       {!isDash && (
         <button
           onClick={() =>
-            toast("Nexora Concierge", {
+            toast("Gujju ni Dukan Concierge", {
               description: "Hi! A style advisor will reply within 2 minutes.",
             })
           }

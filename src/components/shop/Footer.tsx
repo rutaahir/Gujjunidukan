@@ -25,7 +25,7 @@ export function Footer() {
             [Truck, "Free delivery", "On orders above ₹999"],
             [RotateCcw, "Easy returns", "30-day hassle-free"],
             [ShieldCheck, "Secure payments", "256-bit encryption"],
-            [Headphones, "24/7 concierge", "support@nexora.shop"],
+            [Headphones, "24/7 concierge", "support@gujjunidukan.shop"],
           ].map(([I, t, s]) => {
             const Icon = I as typeof Truck;
             return (
@@ -78,7 +78,7 @@ export function Footer() {
                   href="#"
                   onClick={(e) => {
                     e.preventDefault();
-                    toast("Follow us @nexora");
+                    toast("Follow us @gujjunidukan");
                   }}
                   className="grid h-10 w-10 place-items-center rounded-full border border-pearl/20 transition hover:border-gold hover:text-gold"
                 >
@@ -146,7 +146,7 @@ export function Footer() {
           </div>
         </div>
         <p className="border-t border-pearl/10 pt-6 text-center text-xs text-pearl/50">
-          © 2026 Nexora Marketplace. Demo storefront — no real payments are processed.
+          © 2026 Gujju ni Dukan. All rights reserved.
         </p>
       </div>
     </footer>
