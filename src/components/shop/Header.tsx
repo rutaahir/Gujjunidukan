@@ -43,7 +43,7 @@ export function Logo({ light = false }: { light?: boolean }) {
         <img
           src="/logo.png"
           alt="Gujju ni Dukan"
-          className="h-14 w-auto max-w-[260px] object-contain"
+          className="h-12 w-auto max-w-[210px] object-contain"
         />
       </div>
     </Link>
@@ -69,7 +69,7 @@ export function Header() {
   const isHome = path === "/";
 
   useEffect(() => {
-    const on = () => setScrolled(window.scrollY > 40);
+    const on = () => setScrolled(window.scrollY > 10);
     on();
     window.addEventListener("scroll", on, { passive: true });
     return () => window.removeEventListener("scroll", on);
@@ -80,6 +80,13 @@ export function Header() {
   }, [path]);
 
   const catalogProducts = useStore((s) => s.catalogProducts);
+  const catalogCategories = useStore((s) => s.catalogCategories);
+  const matchedCategories = useMemo(() => {
+    const term = q.trim().toLowerCase();
+    return term
+      ? catalogCategories.filter((c) => c.name.toLowerCase().includes(term))
+      : catalogCategories;
+  }, [q, catalogCategories]);
   const suggestions = useMemo(
     () =>
       q.trim()
@@ -98,82 +105,75 @@ export function Header() {
     <>
       <header
         className={cn(
-          "fixed inset-x-0 top-0 z-50 transition-all duration-500",
-          scrolled || !isHome
-            ? "glass shadow-[0_10px_40px_-20px] shadow-navy/20"
-            : "bg-transparent",
+          "fixed inset-x-0 top-0 z-50 transition-all duration-300",
+          scrolled
+            ? "border-b border-border/60 bg-background/95 shadow-sm backdrop-blur-md"
+            : "border-b border-border/20 bg-background/85 backdrop-blur-sm",
         )}
       >
-        <div className="mx-auto max-w-[1440px] px-4 md:px-10">
+        <div className="w-full px-4 md:px-8">
           <div
             className={cn(
-              "relative z-30 flex items-center gap-4 border-b border-border/50 transition-all duration-500",
-              scrolled ? "py-2" : "py-4",
+              "relative z-30 flex items-center gap-3 transition-all duration-300",
+              scrolled ? "py-2" : "py-3.5",
             )}
           >
-            <button className="lg:hidden" onClick={() => setMobile(true)} aria-label="Menu">
+            <button className="xl:hidden" onClick={() => setMobile(true)} aria-label="Menu">
               <Menu />
             </button>
             <Logo />
-            <div className="relative hidden md:block">
-              <button
-                onClick={() => setLocOpen((o) => !o)}
-                className="ml-6 flex items-center gap-2 rounded-full border border-border bg-card/80 px-4 py-2 text-sm font-semibold shadow-sm transition hover:border-gold"
-              >
-                <MapPin className="h-4 w-4 text-gold-deep" /> {location}{" "}
-                <ChevronDown className="h-4 w-4" />
-              </button>
-              <AnimatePresence>
-                {locOpen && (
-                  <motion.div
-                    initial={{ opacity: 0, y: -8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -8 }}
-                    className="absolute left-6 top-12 z-50 w-56 rounded-2xl border border-border bg-card p-2 shadow-luxe"
-                  >
-                    <p className="px-3 py-2 text-xs uppercase tracking-widest text-muted-foreground">
-                      Deliver to
-                    </p>
-                    {cities.map((c) => (
-                      <button
-                        key={c}
-                        onClick={() => {
-                          useStore.getState().setLocation(c);
-                          setLocOpen(false);
-                        }}
-                        className={cn(
-                          "block w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-muted",
-                          c === location && "font-semibold text-gold-deep",
-                        )}
-                      >
-                        {c}
-                      </button>
-                    ))}
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
+            <div className="flex-1 xl:hidden" />
+
+            <nav className="hidden flex-1 items-center justify-center gap-1 xl:flex">
+              {nav.map((n) => {
+                const active = n.to ? path === n.to : false;
+                const cls = cn(
+                  "relative whitespace-nowrap rounded-full px-3 py-1.5 text-sm font-medium transition hover:text-gold-deep",
+                  active && "bg-card/90 font-semibold shadow-sm",
+                );
+                const inner = (
+                  <>
+                    {n.label}
+                    {n.hot && (
+                      <span className="absolute -right-0.5 -top-1 rounded-full bg-sale px-1.5 text-[9px] font-bold text-gold-foreground">
+                        Hot
+                      </span>
+                    )}
+                  </>
+                );
+                return n.to ? (
+                  <Link key={n.label} to={n.to} className={cls}>
+                    {inner}
+                  </Link>
+                ) : (
+                  <Link key={n.label} to="/shop" search={{ cat: n.cat }} className={cls}>
+                    {inner}
+                  </Link>
+                );
+              })}
+            </nav>
+
             <form
               onSubmit={(e) => {
                 e.preventDefault();
                 submit();
               }}
-              className="relative mx-auto hidden max-w-xl flex-1 md:block"
+              className="relative hidden w-56 md:block lg:w-64"
             >
-              <Search className="absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <Search className="absolute left-3.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
               <input
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
                 onFocus={() => setFocus(true)}
-                onBlur={() => setTimeout(() => setFocus(false), 150)}
-                placeholder="Search for products, brands and more..."
-                className="w-full rounded-full border border-border bg-card py-3 pl-11 pr-14 text-sm shadow-sm outline-none transition focus:border-gold focus:ring-4 focus:ring-gold/15"
+                onBlur={() => setTimeout(() => setFocus(false), 180)}
+                placeholder="Search products..."
+                className="w-full rounded-full border border-border bg-card/90 py-2 pl-9 pr-10 text-xs shadow-sm outline-none transition focus:border-gold focus:ring-2 focus:ring-gold/15"
               />
               <button
                 aria-label="Search"
-                className="absolute right-1.5 top-1/2 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-full bg-navy text-pearl transition hover:scale-105"
+                className="absolute right-1 top-1/2 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-full bg-navy text-pearl transition hover:scale-105"
               >
-                <Search className="h-4 w-4" />
+                <Search className="h-3.5 w-3.5" />
               </button>
               <AnimatePresence>
                 {focus && (
@@ -181,76 +181,141 @@ export function Header() {
                     initial={{ opacity: 0, y: 6 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0 }}
-                    className="absolute inset-x-0 top-14 rounded-2xl border border-border bg-card p-3 shadow-luxe"
+                    className="absolute right-0 top-11 z-50 max-h-[70vh] w-80 overflow-y-auto rounded-2xl border border-border bg-card p-3 shadow-luxe"
                   >
-                    {suggestions.length ? (
-                      suggestions.map((p) => (
-                        <button
-                          type="button"
-                          key={p.id}
-                          onMouseDown={() => navigate({ to: "/product/$id", params: { id: p.id } })}
-                          className="flex w-full items-center gap-3 rounded-xl p-2 text-left hover:bg-muted"
-                        >
-                          <img
-                            src={p.image}
-                            alt=""
-                            className="h-10 w-10 rounded-lg bg-muted object-contain"
-                          />
-                          <span className="flex-1 text-sm">{p.name}</span>
-                          <span className="text-sm font-semibold">{inr(p.price)}</span>
-                        </button>
-                      ))
-                    ) : (
-                      <div>
-                        <p className="mb-2 flex items-center gap-1 px-2 text-xs uppercase tracking-widest text-muted-foreground">
-                          <TrendingUp className="h-3 w-3" /> Trending searches
+                    {matchedCategories.length > 0 && (
+                      <div className="mb-2">
+                        <p className="mb-1.5 px-2 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
+                          Categories
                         </p>
-                        <div className="flex flex-wrap gap-2 px-2">
-                          {[
-                            "Smartwatch",
-                            "Leather tote",
-                            "Headphones",
-                            "Sneaker",
-                            "Lamp",
-                            "Phone 17",
-                          ].map((t) => (
+                        <div className="grid grid-cols-2 gap-1">
+                          {matchedCategories.map((c) => (
                             <button
                               type="button"
-                              key={t}
-                              onMouseDown={() => submit(t)}
-                              className="rounded-full bg-muted px-3 py-1.5 text-xs hover:bg-accent"
+                              key={c.id}
+                              onMouseDown={() => {
+                                setFocus(false);
+                                navigate({ to: "/shop", search: { cat: c.id } });
+                              }}
+                              className="flex items-center gap-2 rounded-xl p-1.5 text-left text-xs hover:bg-muted"
                             >
-                              {t}
+                              <img
+                                src={c.image}
+                                alt=""
+                                className="h-7 w-7 rounded-lg bg-muted object-cover"
+                              />
+                              <span className="truncate font-medium">{c.name}</span>
                             </button>
                           ))}
                         </div>
                       </div>
                     )}
+
+                    {suggestions.length > 0 && (
+                      <div className="border-t border-border/60 pt-2">
+                        <p className="mb-1.5 px-2 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
+                          Products
+                        </p>
+                        {suggestions.map((p) => (
+                          <button
+                            type="button"
+                            key={p.id}
+                            onMouseDown={() => {
+                              setFocus(false);
+                              navigate({ to: "/product/$id", params: { id: p.id } });
+                            }}
+                            className="flex w-full items-center gap-2.5 rounded-xl p-1.5 text-left hover:bg-muted"
+                          >
+                            <img
+                              src={p.image}
+                              alt=""
+                              className="h-9 w-9 rounded-lg bg-muted object-contain"
+                            />
+                            <span className="flex-1 truncate text-xs font-medium">{p.name}</span>
+                            <span className="text-xs font-bold">{inr(p.price)}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {q.trim() && matchedCategories.length === 0 && suggestions.length === 0 && (
+                      <p className="py-3 text-center text-xs text-muted-foreground">
+                        No matching categories or products
+                      </p>
+                    )}
                   </motion.div>
                 )}
               </AnimatePresence>
             </form>
-            <div className="ml-auto flex items-center gap-2 md:gap-4">
+
+            <div className="flex items-center gap-2 md:gap-3">
+              <div className="relative hidden md:block">
+                <button
+                  onClick={() => setLocOpen((o) => !o)}
+                  className="flex items-center gap-1.5 rounded-full border border-border bg-card/90 px-3 py-1.5 text-xs font-semibold shadow-sm transition hover:border-gold"
+                >
+                  <MapPin className="h-3.5 w-3.5 text-gold-deep" /> {location}{" "}
+                  <ChevronDown className="h-3.5 w-3.5" />
+                </button>
+                <AnimatePresence>
+                  {locOpen && (
+                    <motion.div
+                      initial={{ opacity: 0, y: -8 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -8 }}
+                      className="absolute right-0 top-11 z-50 w-52 rounded-2xl border border-border bg-card p-2 shadow-luxe"
+                    >
+                      <p className="px-3 py-2 text-xs uppercase tracking-widest text-muted-foreground">
+                        Deliver to
+                      </p>
+                      {cities.map((c) => (
+                        <button
+                          key={c}
+                          onClick={() => {
+                            useStore.getState().setLocation(c);
+                            setLocOpen(false);
+                          }}
+                          className={cn(
+                            "block w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-muted",
+                            c === location && "font-semibold text-gold-deep",
+                          )}
+                        >
+                          {c}
+                        </button>
+                      ))}
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+
               <Link
-                to="/seller"
-                className="hidden items-center gap-2 rounded-full border border-border bg-card/80 px-4 py-2 text-sm font-semibold shadow-sm transition hover:border-gold xl:flex"
+                to="/account"
+                search={{ tab: "wishlist" }}
+                aria-label="Wishlist"
+                className="relative p-1.5 transition hover:text-gold-deep"
               >
-                <span className="grid h-6 w-6 place-items-center rounded-full bg-gold-soft">
-                  <Store className="h-3.5 w-3.5 text-gold-deep" />
-                </span>
-                Become a Seller
+                <Heart className="h-5 w-5" />
+                {wishCount > 0 && <Badge n={wishCount} />}
               </Link>
+              <button
+                onClick={() => useStore.getState().setCartOpen(true)}
+                aria-label="Cart"
+                className="relative p-1.5 transition hover:text-gold-deep"
+              >
+                <ShoppingCart className="h-5 w-5" />
+                {cartCount > 0 && <Badge n={cartCount} />}
+              </button>
+
               {user ? (
                 <div className="relative hidden sm:block">
                   <button
+                    type="button"
                     onClick={() => setAccountMenuOpen((prev) => !prev)}
-                    className="flex items-center gap-1.5 rounded-full border border-border/80 bg-card/60 py-1 pl-1.5 pr-2.5 text-xs font-semibold hover:border-gold"
+                    aria-label="Account menu"
+                    title={user.fullName}
+                    className="grid h-10 w-10 place-items-center rounded-full bg-gold-gradient text-sm font-bold text-navy shadow-sm ring-1 ring-gold/40 transition hover:scale-105"
                   >
-                    <span className="grid h-6 w-6 place-items-center rounded-full bg-gold-gradient text-[11px] font-bold text-navy">
-                      {user.fullName[0]?.toUpperCase() || "U"}
-                    </span>
-                    <span className="max-w-[80px] truncate">{user.fullName.split(" ")[0]}</span>
-                    <ChevronDown className="h-3 w-3 text-muted-foreground" />
+                    {user.fullName[0]?.toUpperCase() || "U"}
                   </button>
 
                   <AnimatePresence>
@@ -260,7 +325,7 @@ export function Header() {
                         animate={{ opacity: 1, y: 0, scale: 1 }}
                         exit={{ opacity: 0, y: 4, scale: 0.95 }}
                         transition={{ duration: 0.15 }}
-                        className="absolute right-0 top-10 z-50 w-52 rounded-2xl border border-border bg-card p-2 shadow-luxe"
+                        className="absolute right-0 top-12 z-50 w-52 rounded-2xl border border-border bg-card p-2 shadow-luxe"
                       >
                         <div className="border-b border-border/60 px-3 py-2">
                           <p className="truncate text-xs font-bold text-foreground">{user.fullName}</p>
@@ -315,159 +380,21 @@ export function Header() {
                   type="button"
                   onClick={() => setAuthModalOpen(true)}
                   aria-label="Sign In"
-                  className="hidden items-center gap-1.5 rounded-full border border-border bg-card px-3.5 py-1.5 text-xs font-semibold text-foreground transition hover:border-gold hover:text-gold-deep sm:flex"
+                  title="Sign In"
+                  className="grid h-10 w-10 place-items-center rounded-full border border-border bg-card/90 text-foreground shadow-sm transition hover:border-gold hover:text-gold-deep"
                 >
                   <User className="h-4 w-4" />
-                  Sign In
                 </button>
               )}
-              <Link
-                to="/account"
-                search={{ tab: "wishlist" }}
-                aria-label="Wishlist"
-                className="relative p-1.5 transition hover:text-gold-deep"
-              >
-                <Heart className="h-6 w-6" />
-                {wishCount > 0 && <Badge n={wishCount} />}
-              </Link>
-              <button
-                onClick={() => useStore.getState().setCartOpen(true)}
-                aria-label="Cart"
-                className="relative p-1.5 transition hover:text-gold-deep"
-              >
-                <ShoppingCart className="h-6 w-6" />
-                {cartCount > 0 && <Badge n={cartCount} />}
-              </button>
             </div>
           </div>
-          <nav
-            className={cn(
-              "relative z-20 hidden items-center gap-1 transition-all duration-500 lg:flex",
-              scrolled ? "py-1.5" : "py-3",
-            )}
-            onMouseLeave={() => {
-              setMega(false);
-            }}
-          >
-            <button
-              onMouseEnter={() => setMega(true)}
-              onClick={() => setMega((m) => !m)}
-              className="mr-5 flex items-center gap-3 rounded-full bg-navy px-5 py-2.5 text-sm font-semibold text-pearl shadow-lg"
-            >
-              <Grid2x2 className="h-4 w-4" /> All Categories{" "}
-              <ChevronDown className={cn("h-4 w-4 transition", mega && "rotate-180")} />
-            </button>
-            {nav.map((n) => {
-              const active = n.to ? path === n.to : false;
-              const cls = cn(
-                "relative rounded-full px-4 py-2 text-[15px] font-medium transition hover:text-gold-deep",
-                active && "bg-card font-semibold shadow-sm",
-              );
-              const inner = (
-                <>
-                  {n.label}
-                  {n.hot && (
-                    <span className="absolute -right-1 -top-1 rounded-full bg-sale px-1.5 text-[9px] font-bold text-gold-foreground">
-                      Hot
-                    </span>
-                  )}
-                  {active && (
-                    <motion.span
-                      layoutId="navline"
-                      className="absolute inset-x-4 -bottom-0.5 h-0.5 rounded bg-navy"
-                    />
-                  )}
-                </>
-              );
-              return n.to ? (
-                <Link key={n.label} to={n.to} className={cls}>
-                  {inner}
-                </Link>
-              ) : (
-                <Link key={n.label} to="/shop" search={{ cat: n.cat }} className={cls}>
-                  {inner}
-                </Link>
-              );
-            })}
-            <AnimatePresence>
-              {mega && (
-                <motion.div
-                  onMouseEnter={() => setMega(true)}
-                  initial={{ opacity: 0, y: -10, scale: 0.98 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: -10 }}
-                  transition={{ duration: 0.3 }}
-                  className="absolute inset-x-10 top-full mt-1 grid grid-cols-[1fr_320px] gap-6 rounded-3xl border border-border bg-card p-6 shadow-luxe"
-                >
-                  <div className="grid grid-cols-4 gap-4">
-                    {categories.map((c, i) => (
-                      <motion.div
-                        key={c.id}
-                        initial={{ opacity: 0, y: 10 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        transition={{ delay: i * 0.03 }}
-                      >
-                        <Link
-                          to="/shop"
-                          search={{ cat: c.id }}
-                          className="group flex items-center gap-3 rounded-2xl p-2 hover:bg-muted"
-                        >
-                          <img
-                            src={c.image}
-                            alt=""
-                            className="h-14 w-14 rounded-xl bg-pearl object-cover transition group-hover:scale-105"
-                          />
-                          <div>
-                            <p className="font-semibold">{c.name}</p>
-                            <p className="text-xs text-muted-foreground">
-                              {c.subs.slice(0, 3).join(" · ")}
-                            </p>
-                          </div>
-                        </Link>
-                      </motion.div>
-                    ))}
-                    <div className="col-span-4 mt-2 flex items-center gap-3 border-t border-border pt-4 text-xs text-muted-foreground">
-                      Featured brands:{" "}
-                      {["Aurum", "Maison Elle", "Casa Luxe", "Glow Lab", "Stride"].map((b) => (
-                        <span
-                          key={b}
-                          className="rounded-full border border-border px-3 py-1 font-semibold text-foreground"
-                        >
-                          {b}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                  <Link
-                    to="/deals"
-                    className="relative overflow-hidden rounded-2xl bg-navy-gradient p-6 text-pearl"
-                  >
-                    <img
-                      src={categories[4]?.image}
-                      alt=""
-                      className="absolute inset-0 h-full w-full object-cover opacity-60"
-                    />
-                    <div className="relative">
-                      <p className="text-xs uppercase tracking-widest text-gold-soft">
-                        Festive edit
-                      </p>
-                      <p className="mt-2 font-display text-3xl">Up to 70% off</p>
-                      <p className="mt-6 inline-block rounded-full bg-pearl px-4 py-2 text-xs font-semibold text-navy">
-                        Explore deals →
-                      </p>
-                    </div>
-                  </Link>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </nav>
         </div>
       </header>
 
       <AnimatePresence>
         {mobile && (
           <motion.div
-            className="fixed inset-0 z-[70] bg-navy/50 lg:hidden"
+            className="fixed inset-0 z-[70] bg-navy/50 xl:hidden"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -483,6 +410,7 @@ export function Header() {
             >
               <div className="flex items-center justify-between">
                 <Logo />
+            <div className="flex-1 xl:hidden" />
                 <button onClick={() => setMobile(false)} aria-label="Close">
                   <X />
                 </button>

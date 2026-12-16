@@ -28,7 +28,7 @@ function Vendors() {
   const loadedVendors = Route.useLoaderData();
   const vendors = loadedVendors && loadedVendors.length ? loadedVendors : defaultVendors;
   return (
-    <div className="mx-auto max-w-[1440px] px-4 pt-36 md:px-10 md:pt-44">
+    <div className="w-full px-4 pt-24 md:px-8 md:pt-28">
       <Reveal>
         <p className="text-xs font-bold uppercase tracking-[0.3em] text-gold-deep">The Makers</p>
         <h1 className="mt-2 font-display text-5xl md:text-6xl">

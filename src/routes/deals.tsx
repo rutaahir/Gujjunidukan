@@ -32,7 +32,7 @@ function Deals() {
     .filter((p) => p.stock > 0)
     .sort((a, b) => discount(b) - discount(a));
   return (
-    <div className="mx-auto max-w-[1440px] px-4 pt-36 md:px-10 md:pt-44">
+    <div className="w-full px-4 pt-24 md:px-8 md:pt-28">
       <section className="relative overflow-hidden rounded-[2.5rem] bg-navy-gradient p-10 text-pearl md:p-16">
         <motion.img
           initial={{ scale: 1.2, opacity: 0 }}

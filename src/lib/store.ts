@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import type { CommissionSettings } from "./pricing";
+import { img } from "./images";
 import {
   categories as seedCategories,
   products as seedProducts,
@@ -38,6 +39,54 @@ export type VendorProduct = {
   status: "Active" | "Draft";
 };
 
+export type PromoBanner = {
+  id: string;
+  title: string;
+  subtitle: string;
+  image: string;
+  ctaText: string;
+  showButton: boolean;
+  redirectUrl: string;
+  dark: boolean;
+  active: boolean;
+};
+
+const defaultPromoBanners: PromoBanner[] = [
+  {
+    id: "banner-1",
+    title: "Phone 17 Pro",
+    subtitle: "Bigger. Brighter. Bolder.",
+    image: img.bannerPhone,
+    ctaText: "Shop Now",
+    showButton: true,
+    redirectUrl: "/product/nexora-phone-17",
+    dark: true,
+    active: true,
+  },
+  {
+    id: "banner-2",
+    title: "Fashion Collection",
+    subtitle: "Upto 60% OFF",
+    image: img.bannerFashion,
+    ctaText: "Explore Collection",
+    showButton: true,
+    redirectUrl: "/shop?cat=fashion",
+    dark: false,
+    active: true,
+  },
+  {
+    id: "banner-3",
+    title: "Smart Living Made Easy",
+    subtitle: "Upto 50% OFF",
+    image: img.bannerLiving,
+    ctaText: "Shop Smart",
+    showButton: true,
+    redirectUrl: "/product/nexora-living-trio",
+    dark: true,
+    active: true,
+  },
+];
+
 export type AuthUser = {
   id: string;
   email: string;
@@ -71,6 +120,11 @@ type State = {
   commission: CommissionSettings;
   vendorStatus: Record<string, Vendor["status"]>;
   vendorProducts: VendorProduct[];
+  promoBanners: PromoBanner[];
+  addPromoBanner: (b: PromoBanner) => void;
+  updatePromoBanner: (id: string, patch: Partial<PromoBanner>) => void;
+  deletePromoBanner: (id: string) => void;
+  resetPromoBanners: () => void;
   setCatalog: (products: Product[], vendors?: Vendor[]) => void;
   setCatalogCategories: (categories: CatalogCategory[]) => void;
   getProductById: (id: string) => Product | undefined;
@@ -243,6 +297,15 @@ export const useStore = create<State>()(
           status: "Draft",
         },
       ],
+      promoBanners: defaultPromoBanners,
+      addPromoBanner: (b) => set((s) => ({ promoBanners: [...s.promoBanners, b] })),
+      updatePromoBanner: (id, patch) =>
+        set((s) => ({
+          promoBanners: s.promoBanners.map((b) => (b.id === id ? { ...b, ...patch } : b)),
+        })),
+      deletePromoBanner: (id) =>
+        set((s) => ({ promoBanners: s.promoBanners.filter((b) => b.id !== id) })),
+      resetPromoBanners: () => set({ promoBanners: defaultPromoBanners }),
       add: (id, qty = 1, variant, maxStock = 10) =>
         set((s) => {
           const cap = Math.max(1, Math.min(10, maxStock));

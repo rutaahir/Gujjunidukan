@@ -62,7 +62,7 @@ function Cart() {
   };
 
   return (
-    <div className="mx-auto max-w-[1440px] px-4 pt-36 md:px-10 md:pt-44">
+    <div className="w-full px-4 pt-24 md:px-8 md:pt-28">
       <h1 className="font-display text-5xl">
         Your <i className="text-gold-gradient">Bag</i>
       </h1>

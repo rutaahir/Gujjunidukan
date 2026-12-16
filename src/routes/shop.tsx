@@ -226,7 +226,7 @@ function Shop() {
   );
 
   return (
-    <div className="mx-auto max-w-[1440px] px-4 pt-36 md:px-10 md:pt-44">
+    <div className="w-full px-4 pt-24 md:px-8 md:pt-28">
       <section className="relative overflow-hidden rounded-[2.5rem] bg-navy-gradient px-8 py-12 text-pearl md:px-14">
         {category && (
           <motion.img

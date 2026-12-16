@@ -1,14 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import {
-  Facebook,
-  Instagram,
-  Twitter,
-  Youtube,
-  Headphones,
-  ShieldCheck,
-  Truck,
-  RotateCcw,
-} from "lucide-react";
+import { Facebook, Instagram, Twitter, Youtube, Store } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Logo } from "./Header";
@@ -19,29 +10,8 @@ export function Footer() {
     <footer className="relative mt-24 overflow-hidden bg-navy-gradient text-pearl">
       <div className="pointer-events-none absolute -right-40 -top-40 h-[520px] w-[520px] animate-spin-slow rounded-full border border-gold/20" />
       <div className="pointer-events-none absolute -right-20 -top-20 h-[360px] w-[360px] rounded-full border border-gold/10" />
-      <div className="relative mx-auto max-w-[1440px] px-4 py-16 md:px-10">
-        <div className="grid gap-4 border-b border-pearl/10 pb-10 sm:grid-cols-2 lg:grid-cols-4">
-          {[
-            [Truck, "Free delivery", "On orders above ₹999"],
-            [RotateCcw, "Easy returns", "30-day hassle-free"],
-            [ShieldCheck, "Secure payments", "256-bit encryption"],
-            [Headphones, "24/7 concierge", "support@gujjunidukan.shop"],
-          ].map(([I, t, s]) => {
-            const Icon = I as typeof Truck;
-            return (
-              <div key={t as string} className="flex items-center gap-4">
-                <span className="grid h-12 w-12 place-items-center rounded-full border border-gold/40 text-gold">
-                  <Icon className="h-5 w-5" />
-                </span>
-                <div>
-                  <p className="font-semibold">{t as string}</p>
-                  <p className="text-sm text-pearl/60">{s as string}</p>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-        <div className="grid gap-10 py-12 lg:grid-cols-[1.4fr_1fr_1fr_1fr]">
+      <div className="relative w-full px-4 pt-10 pb-5 md:px-8">
+        <div className="grid grid-cols-1 gap-10 pb-8 sm:grid-cols-2 lg:grid-cols-[1.5fr_1fr_1fr_1fr]">
           <div>
             <Logo light />
             <p className="mt-4 max-w-sm text-sm text-pearl/60">
@@ -114,7 +84,13 @@ export function Footer() {
             <p className="mb-4 font-display text-lg text-gold-soft">Sell</p>
             <ul className="space-y-2 text-sm text-pearl/70">
               <li>
-                <Link to="/seller">Become a Seller</Link>
+                <Link
+                  to="/seller"
+                  className="inline-flex items-center gap-2 rounded-full bg-gold-gradient px-4 py-2 text-xs font-bold text-navy shadow-gold transition hover:opacity-90"
+                >
+                  <Store className="h-3.5 w-3.5" />
+                  Become a Seller
+                </Link>
               </li>
               <li>
                 <Link to="/vendor-dashboard">Seller Dashboard</Link>
@@ -145,9 +121,20 @@ export function Footer() {
             </ul>
           </div>
         </div>
-        <p className="border-t border-pearl/10 pt-6 text-center text-xs text-pearl/50">
-          © 2026 Gujju ni Dukan. All rights reserved.
-        </p>
+        <div className="flex flex-col items-center justify-center gap-1 border-t border-pearl/10 pt-4 text-center text-xs text-pearl/50">
+          <p>© 2026 Gujju ni Dukan. All rights reserved.</p>
+          <p>
+            Developed and maintained by{" "}
+            <a
+              href="https://technoadviser.com"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-semibold uppercase text-gold-soft underline-offset-2 transition hover:underline"
+            >
+              TECHNOADVISER.COM
+            </a>
+          </p>
+        </div>
       </div>
     </footer>
   );

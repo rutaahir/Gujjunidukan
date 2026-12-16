@@ -45,7 +45,7 @@ import { categories, inr, products as seedProducts, type CategoryId, type Produc
 import { img } from "@/lib/images";
 import { demoOrders, salesSeries } from "@/lib/demo";
 import { COUPONS, commissionFor } from "@/lib/pricing";
-import { useStore } from "@/lib/store";
+import { useStore, type PromoBanner } from "@/lib/store";
 import { DashShell, Panel, Stat, tableCls } from "@/components/shop/DashShell";
 import { cn } from "@/lib/utils";
 import {
@@ -98,6 +98,7 @@ const items = [
   ["commission", Percent, "Commission"],
   ["payouts", Wallet, "Payouts"],
   ["coupons", Tag, "Coupons"],
+  ["banners", Megaphone, "Banners & Ads"],
 ] as const;
 type K = (typeof items)[number][0];
 
@@ -122,7 +123,21 @@ function Admin() {
   const [tab, setTab] = useState<K>("overview");
   const user = useStore((s) => s.user);
   const commission = useStore((s) => s.commission);
-  const { setCommission } = useStore.getState();
+  const { setCommission, addPromoBanner, updatePromoBanner, deletePromoBanner, resetPromoBanners } =
+    useStore.getState();
+  const promoBanners = useStore((s) => s.promoBanners);
+  const [editingBannerId, setEditingBannerId] = useState<string | null>(null);
+  const emptyBannerForm = {
+    title: "",
+    subtitle: "",
+    image: img.bannerPhone,
+    ctaText: "Shop Now",
+    showButton: true,
+    redirectUrl: "/deals",
+    dark: true,
+    active: true,
+  };
+  const [bannerForm, setBannerForm] = useState(emptyBannerForm);
   const [draft, setDraft] = useState(commission);
   const [loading, setLoading] = useState(true);
   const [, startTransition] = useTransition();
@@ -2323,6 +2338,365 @@ function Admin() {
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </Panel>
+        </div>
+      )}
+
+      {tab === "banners" && (
+        <div className="space-y-6">
+          <div className="grid gap-6 lg:grid-cols-2">
+            <Panel title={editingBannerId ? "Edit Publicity Banner" : "Upload New Publicity Banner"}>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!bannerForm.image.trim()) {
+                    toast.error("Please upload a banner image or provide an image URL");
+                    return;
+                  }
+                  if (bannerForm.showButton && !bannerForm.redirectUrl.trim()) {
+                    toast.error("Please provide a redirect URL when the button is enabled");
+                    return;
+                  }
+                  if (editingBannerId) {
+                    updatePromoBanner(editingBannerId, bannerForm);
+                    toast.success("Banner updated on homepage");
+                    setEditingBannerId(null);
+                  } else {
+                    const newBanner: PromoBanner = {
+                      id: `banner-${Date.now()}`,
+                      ...bannerForm,
+                    };
+                    addPromoBanner(newBanner);
+                    toast.success("New publicity banner published to homepage");
+                  }
+                  setBannerForm(emptyBannerForm);
+                }}
+                className="space-y-4"
+              >
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-end gap-2">
+                    <label className="min-w-[200px] flex-1 text-sm">
+                      <span className="mb-1 block text-muted-foreground">Banner Image URL</span>
+                      <input
+                        value={bannerForm.image}
+                        onChange={(e) => setBannerForm({ ...bannerForm, image: e.target.value })}
+                        placeholder="https://... or upload image"
+                        className="w-full rounded-xl border border-border bg-background px-4 py-2 text-sm"
+                      />
+                    </label>
+                    <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-border bg-muted/50 px-4 py-2 text-xs font-semibold hover:bg-muted">
+                      <Upload className="h-4 w-4" />
+                      Upload Banner
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          const reader = new FileReader();
+                          reader.onload = () => {
+                            if (typeof reader.result === "string") {
+                              setBannerForm((f) => ({ ...f, image: reader.result as string }));
+                            }
+                          };
+                          reader.readAsDataURL(file);
+                        }}
+                      />
+                    </label>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        ["Phone Banner", img.bannerPhone],
+                        ["Fashion Banner", img.bannerFashion],
+                        ["Living Banner", img.bannerLiving],
+                      ] as const
+                    ).map(([label, src]) => (
+                      <button
+                        key={label}
+                        type="button"
+                        onClick={() => setBannerForm((f) => ({ ...f, image: src }))}
+                        className="rounded-lg border border-border px-2.5 py-1 text-[11px] hover:border-gold"
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="text-sm">
+                    <span className="mb-1 block text-muted-foreground">Heading (optional)</span>
+                    <input
+                      value={bannerForm.title}
+                      onChange={(e) => setBannerForm({ ...bannerForm, title: e.target.value })}
+                      placeholder="e.g. Festive Mega Sale"
+                      className="w-full rounded-xl border border-border bg-background px-4 py-2 text-sm"
+                    />
+                  </label>
+                  <label className="text-sm">
+                    <span className="mb-1 block text-muted-foreground">Subtitle (optional)</span>
+                    <input
+                      value={bannerForm.subtitle}
+                      onChange={(e) => setBannerForm({ ...bannerForm, subtitle: e.target.value })}
+                      placeholder="e.g. Upto 50% OFF"
+                      className="w-full rounded-xl border border-border bg-background px-4 py-2 text-sm"
+                    />
+                  </label>
+                </div>
+
+                <div className="rounded-2xl border border-border bg-background/60 p-4 space-y-3">
+                  <label className="flex cursor-pointer items-center justify-between text-sm font-medium">
+                    <span>Enable Redirect Button on Banner</span>
+                    <input
+                      type="checkbox"
+                      checked={bannerForm.showButton}
+                      onChange={(e) =>
+                        setBannerForm({ ...bannerForm, showButton: e.target.checked })
+                      }
+                      className="h-4 w-4 accent-gold"
+                    />
+                  </label>
+
+                  {bannerForm.showButton && (
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="text-sm">
+                        <span className="mb-1 block text-muted-foreground">Button Text</span>
+                        <input
+                          value={bannerForm.ctaText}
+                          onChange={(e) =>
+                            setBannerForm({ ...bannerForm, ctaText: e.target.value })
+                          }
+                          placeholder="Shop Now"
+                          className="w-full rounded-xl border border-border bg-background px-4 py-2 text-sm"
+                        />
+                      </label>
+                      <label className="text-sm">
+                        <span className="mb-1 block text-muted-foreground">Redirect Link / URL</span>
+                        <input
+                          value={bannerForm.redirectUrl}
+                          onChange={(e) =>
+                            setBannerForm({ ...bannerForm, redirectUrl: e.target.value })
+                          }
+                          placeholder="/shop?cat=fashion or https://..."
+                          className="w-full rounded-xl border border-border bg-background px-4 py-2 text-sm"
+                        />
+                      </label>
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-6 text-sm">
+                  <label className="flex cursor-pointer items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={bannerForm.dark}
+                      onChange={(e) => setBannerForm({ ...bannerForm, dark: e.target.checked })}
+                      className="h-4 w-4 accent-gold"
+                    />
+                    <span>Dark Overlay / Light Text</span>
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={bannerForm.active}
+                      onChange={(e) => setBannerForm({ ...bannerForm, active: e.target.checked })}
+                      className="h-4 w-4 accent-gold"
+                    />
+                    <span>Show on Homepage</span>
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3 pt-1">
+                  <button
+                    type="submit"
+                    className="rounded-full bg-gold-gradient px-6 py-2.5 text-sm font-semibold text-navy shadow-gold"
+                  >
+                    {editingBannerId ? "Update Banner" : "Publish Banner"}
+                  </button>
+                  {editingBannerId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingBannerId(null);
+                        setBannerForm(emptyBannerForm);
+                      }}
+                      className="rounded-full border border-border px-5 py-2.5 text-sm font-medium hover:bg-muted"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                </div>
+              </form>
+            </Panel>
+
+            <Panel title="Live Banner Preview">
+              <div className="group relative h-48 overflow-hidden rounded-3xl shadow-luxe md:h-52">
+                {bannerForm.image ? (
+                  <img
+                    src={bannerForm.image}
+                    alt={bannerForm.title || "Banner preview"}
+                    className="absolute inset-0 h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="absolute inset-0 bg-muted" />
+                )}
+                {(bannerForm.title.trim() || bannerForm.subtitle.trim()) && (
+                  <div
+                    className={cn(
+                      "absolute inset-0",
+                      bannerForm.dark
+                        ? "bg-gradient-to-r from-navy via-navy/60 to-transparent"
+                        : "bg-gradient-to-r from-gold-soft via-gold-soft/50 to-transparent",
+                    )}
+                  />
+                )}
+                <div
+                  className={cn(
+                    "relative flex h-full max-w-[65%] flex-col p-7",
+                    bannerForm.title.trim() || bannerForm.subtitle.trim()
+                      ? "justify-center"
+                      : "justify-end",
+                    bannerForm.dark ? "text-pearl" : "text-navy",
+                  )}
+                >
+                  {bannerForm.title && (
+                    <h3 className="font-display text-3xl leading-tight">{bannerForm.title}</h3>
+                  )}
+                  {bannerForm.subtitle && (
+                    <p className="mt-2 text-lg">{bannerForm.subtitle}</p>
+                  )}
+                  {bannerForm.showButton && bannerForm.redirectUrl.trim() && (
+                    <span
+                      className={cn(
+                        "mt-5 inline-flex w-fit items-center gap-2 rounded-full px-5 py-2 text-sm font-semibold text-navy",
+                        bannerForm.dark ? "bg-pearl" : "bg-pearl/90 shadow-sm",
+                      )}
+                    >
+                      {bannerForm.ctaText || "Shop Now"} →
+                    </span>
+                  )}
+                </div>
+              </div>
+              <p className="mt-3 text-xs text-muted-foreground">
+                Active banners appear in the homepage promotional banner row right below the category rail.
+              </p>
+            </Panel>
+          </div>
+
+          <Panel
+            title={`Publicity Banners (${promoBanners.length})`}
+            action={
+              <button
+                type="button"
+                onClick={() => {
+                  resetPromoBanners();
+                  setEditingBannerId(null);
+                  setBannerForm(emptyBannerForm);
+                  toast.success("Restored default banners");
+                }}
+                className="rounded-full border border-border px-4 py-1.5 text-xs font-medium hover:bg-muted"
+              >
+                Reset Defaults
+              </button>
+            }
+          >
+            <div className="grid gap-4 md:grid-cols-3">
+              {promoBanners.map((b) => (
+                <div
+                  key={b.id}
+                  className={cn(
+                    "overflow-hidden rounded-2xl border bg-card transition",
+                    b.active ? "border-border" : "border-border/50 opacity-65",
+                  )}
+                >
+                  <div className="relative h-32 w-full overflow-hidden bg-muted">
+                    <img
+                      src={b.image}
+                      alt={b.title || "Banner"}
+                      className="h-full w-full object-cover"
+                    />
+                    <span
+                      className={cn(
+                        "absolute right-2 top-2 rounded-full px-2.5 py-0.5 text-[10px] font-bold",
+                        b.active
+                          ? "bg-emerald-500/90 text-white"
+                          : "bg-muted-foreground/80 text-white",
+                      )}
+                    >
+                      {b.active ? "Active" : "Hidden"}
+                    </span>
+                  </div>
+                  <div className="space-y-2 p-4">
+                    <p className="font-display text-lg font-semibold truncate">
+                      {b.title || "Image-Only Publicity Banner"}
+                    </p>
+                    {b.subtitle && (
+                      <p className="text-xs text-muted-foreground truncate">{b.subtitle}</p>
+                    )}
+                    <p className="text-xs text-muted-foreground truncate">
+                      Button:{" "}
+                      {b.showButton ? (
+                        <span className="font-medium text-foreground">
+                          {b.ctaText || "Shop Now"} → {b.redirectUrl}
+                        </span>
+                      ) : (
+                        <span>Disabled</span>
+                      )}
+                    </p>
+                    <div className="flex items-center justify-between pt-2 border-t border-border/60">
+                      <label className="flex cursor-pointer items-center gap-2 text-xs font-medium">
+                        <input
+                          type="checkbox"
+                          checked={b.active}
+                          onChange={() => updatePromoBanner(b.id, { active: !b.active })}
+                          className="h-4 w-4 accent-gold"
+                        />
+                        Visible
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingBannerId(b.id);
+                            setBannerForm({
+                              title: b.title,
+                              subtitle: b.subtitle,
+                              image: b.image,
+                              ctaText: b.ctaText,
+                              showButton: b.showButton,
+                              redirectUrl: b.redirectUrl,
+                              dark: b.dark,
+                              active: b.active,
+                            });
+                          }}
+                          aria-label="Edit banner"
+                          className="rounded-lg border border-border p-1.5 text-muted-foreground hover:border-gold hover:text-foreground"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            deletePromoBanner(b.id);
+                            if (editingBannerId === b.id) {
+                              setEditingBannerId(null);
+                              setBannerForm(emptyBannerForm);
+                            }
+                            toast.success("Banner removed");
+                          }}
+                          aria-label="Delete banner"
+                          className="rounded-lg border border-border p-1.5 text-muted-foreground hover:border-sale hover:text-sale"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 </div>
               ))}

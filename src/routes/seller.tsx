@@ -36,7 +36,7 @@ function Seller() {
           alt=""
           className="absolute inset-0 h-full w-full object-cover opacity-25"
         />
-        <div className="relative mx-auto grid max-w-[1440px] gap-12 px-4 md:px-10 lg:grid-cols-2">
+        <div className="relative grid w-full gap-12 px-4 md:px-8 lg:grid-cols-2">
           <Reveal>
             <p className="text-xs font-bold uppercase tracking-[0.3em] text-gold-soft">
               Partner with Gujju ni Dukan

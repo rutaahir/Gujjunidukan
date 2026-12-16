@@ -59,7 +59,7 @@ function VendorStore() {
           className="absolute inset-0 h-full w-full scale-110 object-cover"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-navy via-navy/50 to-transparent" />
-        <div className="relative mx-auto flex h-full max-w-[1440px] items-end px-4 pb-12 text-pearl md:px-10">
+        <div className="relative flex h-full w-full items-end px-4 pb-12 text-pearl md:px-8">
           <motion.div
             initial={{ opacity: 0, y: 30 }}
             animate={{ opacity: 1, y: 0 }}
@@ -106,7 +106,7 @@ function VendorStore() {
           </motion.div>
         </div>
       </section>
-      <div className="mx-auto max-w-[1440px] px-4 md:px-10">
+      <div className="w-full px-4 md:px-8">
         <div className="grid gap-10 py-14 md:grid-cols-[1fr_2fr]">
           <h2 className="font-display text-3xl">
             Our <i className="text-gold-gradient">Story</i>

@@ -10,13 +10,12 @@ import {
   type ErrorComponentProps,
 } from "@tanstack/react-router";
 import { useEffect, type ReactNode } from "react";
-import { MessageCircle } from "lucide-react";
-import { toast } from "sonner";
 import { Toaster } from "@/components/ui/sonner";
 import { Header } from "@/components/shop/Header";
 import { Footer } from "@/components/shop/Footer";
 import { CartDrawer } from "@/components/shop/CartDrawer";
 import { AuthModal } from "@/components/shop/AuthModal";
+import { QuickMenu } from "@/components/shop/QuickMenu";
 import { useStore } from "@/lib/store";
 import { fetchCategoriesFn, fetchProductsFn, fetchVendorsFn } from "@/lib/api";
 
@@ -179,19 +178,7 @@ function RootComponent() {
         <Outlet />
       </main>
       {!isDash && <Footer />}
-      {!isDash && (
-        <button
-          onClick={() =>
-            toast("Gujju ni Dukan Concierge", {
-              description: "Hi! A style advisor will reply within 2 minutes.",
-            })
-          }
-          aria-label="Chat with us"
-          className="fixed bottom-20 right-5 z-40 grid h-14 w-14 place-items-center rounded-full bg-navy text-pearl shadow-luxe transition hover:scale-110 md:bottom-6"
-        >
-          <MessageCircle className="h-6 w-6" />
-        </button>
-      )}
+      {!isDash && <QuickMenu />}
       <Toaster position="top-center" />
     </QueryClientProvider>
   );

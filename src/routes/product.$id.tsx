@@ -127,7 +127,7 @@ function ProductPage() {
     .slice(0, 5);
 
   return (
-    <div className="mx-auto max-w-[1440px] px-4 pt-36 md:px-10 md:pt-44">
+    <div className="w-full px-4 pt-24 md:px-8 md:pt-28">
       <nav className="flex items-center gap-1 text-xs text-muted-foreground">
         <Link to="/">Home</Link>
         <ChevronRight className="h-3 w-3" />
