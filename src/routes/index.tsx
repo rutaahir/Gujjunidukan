@@ -50,8 +50,8 @@ function Index() {
   return (
     <div className="overflow-x-hidden">
       <CategoryRail />
-      <Campaigns />
       <Trending />
+      <Campaigns />
       <BestSellers />
       <FlashDeals />
       <Recent />
@@ -60,57 +60,45 @@ function Index() {
 }
 
 function CategoryRail() {
-  const [active, setActive] = useState(4);
-  const rail = useRef<HTMLDivElement>(null);
-  const items = categories.map((c) => ({ ...c, icon: null as null | typeof CookingPot }));
-  const scroll = (d: number) => {
-    setActive((a) => (a + d + items.length) % items.length);
-    rail.current?.scrollBy({ left: d * 160, behavior: "smooth" });
-  };
+  const catalogCategories = useStore((s) => s.catalogCategories);
+  const sourceCats = catalogCategories.length > 0 ? catalogCategories : categories;
+  const items = [
+    ...sourceCats.map((c) => ({ ...c, isMore: false })),
+    { id: "more", name: "More", image: "", isMore: true },
+  ];
+
   return (
     <div className="relative z-10 w-full px-4 pt-24 md:px-8 md:pt-28">
       <motion.div
-        initial={{ opacity: 0, y: 60 }}
+        initial={{ opacity: 0, y: 40 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0, duration: 0.9, ease: [0.22, 1, 0.36, 1] }}
-        className="glass flex items-center gap-2 rounded-[2.5rem] px-3 py-3 shadow-luxe md:px-6"
+        transition={{ delay: 0, duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
+        className="glass overflow-hidden rounded-[2.5rem] px-3 py-3 shadow-luxe md:px-6"
       >
-        <button
-          onClick={() => scroll(-1)}
-          aria-label="Previous"
-          className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-card shadow"
-        >
-          <ChevronLeft className="h-5 w-5" />
-        </button>
-        <div
-          ref={rail}
-          className="no-scrollbar flex flex-1 items-center justify-between gap-1 overflow-x-auto py-4"
-        >
-          {items.map((c, i) => (
-            <Link
-              key={c.name}
-              to="/shop"
-              search={{ cat: c.id }}
-              onMouseEnter={() => setActive(i)}
-              className="relative flex min-w-[110px] flex-col items-center gap-2 px-2 py-2"
-            >
-              {active === i && (
-                <motion.span
-                  layoutId="catActive"
-                  className="absolute -inset-y-5 inset-x-0 rounded-[1.75rem] bg-card shadow-luxe"
-                  transition={{ type: "spring", stiffness: 300, damping: 28 }}
-                />
-              )}
-              <motion.span
-                animate={{ scale: active === i ? 1.18 : 1, y: active === i ? -6 : 0 }}
-                className="relative grid h-16 w-16 place-items-center overflow-hidden rounded-full bg-pearl-gradient"
+        <div className="flex w-max animate-marquee items-center gap-3 py-2 hover:[animation-play-state:paused]">
+          {[...items, ...items].map((c, i) =>
+            c.isMore ? (
+              <Link
+                key={`more-${i}`}
+                to="/shop"
+                className="group flex min-w-[116px] shrink-0 flex-col items-center gap-2 rounded-[1.75rem] px-3 py-2.5 transition duration-300 hover:-translate-y-1 hover:bg-card hover:shadow-md"
               >
-                {c.icon ? (
-                  <c.icon className="h-8 w-8 text-navy" />
-                ) : (
+                <span className="grid h-16 w-16 place-items-center rounded-full bg-muted transition duration-300 group-hover:scale-105">
+                  <LayoutGrid className="h-7 w-7 text-navy" />
+                </span>
+                <span className="text-sm font-medium">More</span>
+              </Link>
+            ) : (
+              <Link
+                key={`${c.id}-${i}`}
+                to="/shop"
+                search={{ cat: c.id }}
+                className="group flex min-w-[116px] shrink-0 flex-col items-center gap-2 rounded-[1.75rem] px-3 py-2.5 transition duration-300 hover:-translate-y-1 hover:bg-card hover:shadow-md"
+              >
+                <span className="relative grid h-16 w-16 place-items-center overflow-hidden rounded-full bg-pearl-gradient transition duration-300 group-hover:scale-105">
                   <img
                     src={c.image}
-                    alt=""
+                    alt={c.name}
                     className={cn(
                       "h-full w-full mix-blend-multiply",
                       c.id === "mobiles"
@@ -118,27 +106,12 @@ function CategoryRail() {
                         : "object-contain",
                     )}
                   />
-                )}
-              </motion.span>
-              <span className={cn("relative text-sm", active === i ? "font-bold" : "font-medium")}>
-                {c.name}
-              </span>
-            </Link>
-          ))}
-          <Link to="/shop" className="flex min-w-[90px] flex-col items-center gap-2 py-2">
-            <span className="grid h-16 w-16 place-items-center rounded-full bg-muted">
-              <LayoutGrid className="h-7 w-7 text-navy" />
-            </span>
-            <span className="text-sm font-medium">More</span>
-          </Link>
+                </span>
+                <span className="text-sm font-medium group-hover:font-semibold">{c.name}</span>
+              </Link>
+            ),
+          )}
         </div>
-        <button
-          onClick={() => scroll(1)}
-          aria-label="Next"
-          className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-card shadow"
-        >
-          <ChevronRight className="h-5 w-5" />
-        </button>
       </motion.div>
     </div>
   );
