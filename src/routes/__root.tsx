@@ -18,6 +18,7 @@ import { AuthModal } from "@/components/shop/AuthModal";
 import { QuickMenu } from "@/components/shop/QuickMenu";
 import { useStore } from "@/lib/store";
 import { fetchCategoriesFn, fetchProductsFn, fetchVendorsFn } from "@/lib/api";
+import { img, resolveImg } from "@/lib/images";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
@@ -152,7 +153,7 @@ function RootComponent() {
             cats.map((c) => ({
               id: c.id,
               name: c.name,
-              image: c.image || "/src/assets/p/watch.jpg",
+              image: resolveImg(c.image || img.watch),
               commissionRate: c.commissionRate,
               displayOrder: c.displayOrder,
               productCount: c.productCount,

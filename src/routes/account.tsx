@@ -17,6 +17,7 @@ import {
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { inr } from "@/lib/data";
+import { resolveImg } from "@/lib/images";
 import { useStore } from "@/lib/store";
 import { ProductCard } from "@/components/shop/ProductCard";
 import { Switch } from "@/components/ui/switch";
@@ -463,7 +464,7 @@ function Account() {
                             return p ? (
                               <img
                                 key={`${i.id}::${i.variant ?? idx}`}
-                                src={p.image}
+                                src={resolveImg(p.image)}
                                 alt={p.name}
                                 className="h-14 w-14 rounded-xl bg-muted object-contain"
                               />
@@ -700,7 +701,7 @@ function Account() {
                       className="flex gap-4 rounded-2xl border border-border bg-card p-5"
                     >
                       <img
-                        src={p?.image}
+                        src={resolveImg(p?.image)}
                         alt=""
                         className="h-14 w-14 rounded-xl bg-muted object-contain"
                       />

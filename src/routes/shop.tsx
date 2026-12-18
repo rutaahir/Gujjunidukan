@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import { ChevronRight, Grid3x3, List, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { categories, getProduct, inr, products as defaultProducts, vendors } from "@/lib/data";
+import { resolveImg } from "@/lib/images";
 import { useStore } from "@/lib/store";
 import { ProductCard } from "@/components/shop/ProductCard";
 import { Stars } from "@/components/shop/bits";
@@ -233,7 +234,7 @@ function Shop() {
             key={category.id}
             initial={{ opacity: 0, scale: 1.1 }}
             animate={{ opacity: 0.45, scale: 1 }}
-            src={category.image}
+            src={resolveImg(category.image)}
             alt=""
             className="absolute inset-y-0 right-0 h-full w-1/2 object-cover [mask-image:linear-gradient(to_left,black,transparent)]"
           />
@@ -376,7 +377,7 @@ function Shop() {
               {compare.map((id) => (
                 <img
                   key={id}
-                  src={products.find((x) => x.id === id)?.image}
+                  src={resolveImg(products.find((x) => x.id === id)?.image)}
                   alt=""
                   className="h-10 w-10 rounded-full bg-pearl object-contain"
                 />
@@ -431,7 +432,7 @@ function Shop() {
                   return (
                     <div key={id} className="space-y-2 text-sm">
                       <img
-                        src={p.image}
+                        src={resolveImg(p.image)}
                         alt=""
                         className="h-36 w-full rounded-2xl bg-muted object-contain"
                       />

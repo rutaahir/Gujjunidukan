@@ -3,6 +3,7 @@ import { motion } from "framer-motion";
 import { X } from "lucide-react";
 import { toast } from "sonner";
 import { discount, inr, type Product } from "@/lib/data";
+import { resolveImg } from "@/lib/images";
 import { useStore } from "@/lib/store";
 import { Stars } from "./bits";
 
@@ -32,7 +33,7 @@ export function QuickView({ product, onClose }: { product: Product; onClose: () 
         </button>
         <div className="bg-pearl-gradient p-6">
           <img
-            src={product.image}
+            src={resolveImg(product.image)}
             alt={product.name}
             className="h-full w-full object-contain mix-blend-multiply"
           />

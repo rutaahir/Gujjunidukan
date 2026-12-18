@@ -14,6 +14,7 @@ import {
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { discount, getProduct, getVendor, inr, products, reviewsSample } from "@/lib/data";
+import { resolveImg } from "@/lib/images";
 import { useStore } from "@/lib/store";
 import { ProductCard } from "@/components/shop/ProductCard";
 import { SectionTitle, Stars } from "@/components/shop/bits";
@@ -151,7 +152,7 @@ function ProductPage() {
                 )}
               >
                 <img
-                  src={p.image}
+                  src={resolveImg(p.image)}
                   alt=""
                   className={cn("h-full w-full object-contain mix-blend-multiply", v.cls)}
                 />
@@ -183,7 +184,7 @@ function ProductPage() {
               <AnimatePresence mode="wait">
                 <motion.img
                   key={view}
-                  src={p.image}
+                  src={resolveImg(p.image)}
                   alt={p.name}
                   initial={{ opacity: 0, scale: 0.9, rotate: -4 }}
                   animate={{ opacity: 1, scale: 1, rotate: 0 }}
@@ -404,7 +405,7 @@ function ProductPage() {
               className="mt-6 flex items-center gap-4 rounded-2xl bg-navy-gradient p-5 text-pearl"
             >
               <img
-                src={vendor.cover}
+                src={resolveImg(vendor.cover)}
                 alt=""
                 className="h-14 w-14 rounded-full object-cover ring-2 ring-gold"
               />

@@ -33,3 +33,12 @@ export const img = {
   bannerFashion,
   bannerLiving,
 };
+
+export function resolveImg(value?: string | null): string {
+  const map = img as Record<string, string>;
+  if (!value) return map.watch;
+  if (/^(https?:)?\/\//.test(value) || value.startsWith("data:")) return value;
+  const base = value.split("/").pop()!.replace(/\.(jpe?g|png|webp)$/i, "");
+  const camel = base.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+  return map[base] ?? map[camel] ?? value;
+}

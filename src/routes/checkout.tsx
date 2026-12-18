@@ -4,6 +4,7 @@ import { Check, CreditCard, Landmark, Loader2, Smartphone, Wallet, Download, Fil
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { inr } from "@/lib/data";
+import { resolveImg } from "@/lib/images";
 import { cartTotals } from "@/lib/pricing";
 import { useStore } from "@/lib/store";
 import { useCartGroups } from "@/lib/use-cart";
@@ -471,7 +472,7 @@ Questions? Contact support@gujjunidukan.shop
             return (
               <div key={`${c.id}::${c.variant ?? ""}`} className="flex items-center gap-3 text-sm">
                 <img
-                  src={p.image}
+                  src={resolveImg(p.image)}
                   alt=""
                   className="h-12 w-12 rounded-lg bg-muted object-contain"
                 />

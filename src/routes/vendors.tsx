@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { BadgeCheck, Crown } from "lucide-react";
 import { vendors as defaultVendors } from "@/lib/data";
+import { resolveImg } from "@/lib/images";
 import { Reveal } from "@/components/shop/bits";
 import { fetchVendorsFn } from "@/lib/api";
 
@@ -47,7 +48,7 @@ function Vendors() {
               >
                 <div className="relative h-44 overflow-hidden">
                   <img
-                    src={v.cover}
+                    src={resolveImg(v.cover)}
                     alt=""
                     className="h-full w-full object-cover transition duration-700 group-hover:scale-110"
                   />

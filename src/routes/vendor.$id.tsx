@@ -4,6 +4,7 @@ import { BadgeCheck, Crown, MapPin, Star, Users } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { getVendor, products as seedProducts } from "@/lib/data";
+import { resolveImg } from "@/lib/images";
 import { fetchProductsFn, fetchVendorsFn } from "@/lib/api";
 import { ProductCard } from "@/components/shop/ProductCard";
 
@@ -54,7 +55,7 @@ function VendorStore() {
       <section className="relative h-[520px] overflow-hidden">
         <motion.img
           style={{ y }}
-          src={v.cover}
+          src={resolveImg(v.cover)}
           alt=""
           className="absolute inset-0 h-full w-full scale-110 object-cover"
         />

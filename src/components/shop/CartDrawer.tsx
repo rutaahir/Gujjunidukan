@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "framer-motion";
 import { Minus, Plus, ShoppingBag, Trash2, X } from "lucide-react";
 import { inr } from "@/lib/data";
+import { resolveImg } from "@/lib/images";
 import { cartTotals, FREE_SHIPPING_MIN } from "@/lib/pricing";
 import { useStore } from "@/lib/store";
 
@@ -88,7 +89,7 @@ export function CartDrawer() {
                     >
                       <Link to="/product/$id" params={{ id: p.id }} onClick={() => setCartOpen(false)}>
                         <img
-                          src={p.image}
+                          src={resolveImg(p.image)}
                           alt={p.name}
                           className="h-20 w-20 rounded-xl bg-muted object-contain"
                         />

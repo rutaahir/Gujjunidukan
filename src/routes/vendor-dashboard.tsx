@@ -36,7 +36,7 @@ import {
 } from "recharts";
 import { toast } from "sonner";
 import { inr, type CategoryId, type Product } from "@/lib/data";
-import { img } from "@/lib/images";
+import { img, resolveImg } from "@/lib/images";
 import { salesSeries } from "@/lib/demo";
 import { useStore } from "@/lib/store";
 import { DashShell, Panel, Stat, tableCls } from "@/components/shop/DashShell";
@@ -685,7 +685,7 @@ function VendorDash() {
                     <td className="flex items-center gap-3">
                       {cat.image && (
                         <img
-                          src={cat.image}
+                          src={resolveImg(cat.image)}
                           alt=""
                           className="h-9 w-9 rounded-lg bg-muted object-cover"
                         />
@@ -703,7 +703,7 @@ function VendorDash() {
                               mode: "edit",
                               id: cat.id,
                               name: cat.name,
-                              image: cat.image || img.watch,
+                              image: resolveImg(cat.image || img.watch),
                             })
                           }
                           aria-label="Edit category"
@@ -794,7 +794,7 @@ function VendorDash() {
                         <div className="flex items-center gap-3">
                           {p.image ? (
                             <img
-                              src={p.image}
+                              src={resolveImg(p.image)}
                               alt=""
                               className="h-9 w-9 rounded-lg bg-muted object-cover"
                             />
@@ -1245,7 +1245,7 @@ function VendorDash() {
               <div className="overflow-hidden rounded-2xl border border-border bg-card p-4">
                 <div className="relative mb-3 overflow-hidden rounded-xl bg-muted">
                   <img
-                    src={form.image || img.watch}
+                    src={resolveImg(form.image || img.watch)}
                     alt={form.name || "Preview"}
                     className="h-44 w-full object-contain"
                   />
@@ -1845,7 +1845,7 @@ function VendorDash() {
                         fresh.map((c) => ({
                           id: c.id,
                           name: c.name,
-                          image: c.image || img.watch,
+                          image: resolveImg(c.image || img.watch),
                           commissionRate: c.commissionRate,
                           displayOrder: c.displayOrder,
                           productCount: c.productCount,
@@ -1864,7 +1864,7 @@ function VendorDash() {
                       {
                         id: slug || `cat-${Date.now()}`,
                         name: catModal.name.trim(),
-                        image: catModal.image.trim() || img.watch,
+                        image: resolveImg(catModal.image.trim() || img.watch),
                         productCount: 0,
                       },
                     ]);
@@ -1885,7 +1885,7 @@ function VendorDash() {
                         fresh.map((c) => ({
                           id: c.id,
                           name: c.name,
-                          image: c.image || img.watch,
+                          image: resolveImg(c.image || img.watch),
                           commissionRate: c.commissionRate,
                           displayOrder: c.displayOrder,
                           productCount: c.productCount,

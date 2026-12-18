@@ -4,6 +4,7 @@ import { BadgeCheck, Minus, Plus, Tag, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { inr } from "@/lib/data";
+import { resolveImg } from "@/lib/images";
 import { validateCouponFn } from "@/lib/api";
 import { COUPONS, cartTotals } from "@/lib/pricing";
 import { useStore } from "@/lib/store";
@@ -103,7 +104,7 @@ function Cart() {
                         >
                           <Link to="/product/$id" params={{ id: p.id }}>
                             <img
-                              src={p.image}
+                              src={resolveImg(p.image)}
                               alt=""
                               className="h-28 w-28 rounded-2xl bg-muted object-contain"
                             />
@@ -181,7 +182,7 @@ function Cart() {
                         className="flex items-center gap-3 rounded-2xl border border-border bg-card p-3"
                       >
                         <img
-                          src={p.image}
+                          src={resolveImg(p.image)}
                           alt=""
                           className="h-16 w-16 rounded-xl bg-muted object-contain"
                         />

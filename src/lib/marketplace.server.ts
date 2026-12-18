@@ -1,5 +1,6 @@
 import { query } from "./db.server";
 import type { Product, Vendor, CategoryId } from "./data";
+import { img, resolveImg } from "./images";
 import type { RowDataPacket, ResultSetHeader } from "mysql2/promise";
 
 interface DbProductRow extends RowDataPacket {
@@ -87,9 +88,10 @@ export async function getDbProducts(): Promise<Product[]> {
       let product = map.get(pid);
 
       if (!product) {
-        const primaryImage =
+        const primaryImage = resolveImg(
           r["image"] ||
-          `https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=600&auto=format&fit=crop&q=80`;
+            `https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=600&auto=format&fit=crop&q=80`,
+        );
 
         let parsedSpecs: Record<string, string> = {
           Brand: r["brand"] || "Nexora",
@@ -197,7 +199,7 @@ export async function getDbVendors(): Promise<Vendor[]> {
       rating: Number(r["rating"]) || 5.0,
       verified: r["is_verified"] === 1,
       ...(r["is_official"] === 1 ? { owner: true } : {}),
-      cover: r["cover_image"] || r["logo_image"] || "/src/assets/hero.jpg",
+      cover: resolveImg(r["cover_image"] || r["logo_image"] || img.hero),
       since: 2021,
       followers: Number(r["followers_count"]) || 0,
       status: "approved",
@@ -1955,7 +1957,7 @@ export async function createCategoryInDb(data: {
       .replace(/(^-|-$)/g, "");
     const id = slug || `cat-${Date.now().toString(36)}`;
     const rawImg = data.image?.trim() || "";
-    const image = rawImg.length > 500 ? "" : rawImg || "/src/assets/p/watch.jpg";
+    const image = rawImg.length > 500 ? "" : rawImg || img.watch;
     const commissionRate = data.commissionRate ?? 10;
     const displayOrder = data.displayOrder ?? 0;
 

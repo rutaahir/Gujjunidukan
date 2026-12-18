@@ -4,6 +4,7 @@ import { Heart, ShoppingBag, Eye, GitCompare, BadgeCheck } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { discount, inr, type Product } from "@/lib/data";
+import { resolveImg } from "@/lib/images";
 import { toggleWishlistFn } from "@/lib/api";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -68,7 +69,7 @@ export function ProductCard({
       >
         <Link to="/product/$id" params={{ id: product.id }} aria-label={product.name}>
           <img
-            src={product.image}
+            src={resolveImg(product.image)}
             alt={product.name}
             loading="lazy"
             className="h-full w-full object-contain p-4 mix-blend-multiply transition-transform duration-700 ease-out group-hover:scale-110 group-hover:-rotate-2"

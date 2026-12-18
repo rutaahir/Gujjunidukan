@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { categories, products, inr } from "@/lib/data";
+import { resolveImg } from "@/lib/images";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
@@ -200,7 +201,7 @@ export function Header() {
                               className="flex items-center gap-2 rounded-xl p-1.5 text-left text-xs hover:bg-muted"
                             >
                               <img
-                                src={c.image}
+                                src={resolveImg(c.image)}
                                 alt=""
                                 className="h-7 w-7 rounded-lg bg-muted object-cover"
                               />
@@ -227,7 +228,7 @@ export function Header() {
                             className="flex w-full items-center gap-2.5 rounded-xl p-1.5 text-left hover:bg-muted"
                           >
                             <img
-                              src={p.image}
+                              src={resolveImg(p.image)}
                               alt=""
                               className="h-9 w-9 rounded-lg bg-muted object-contain"
                             />
@@ -438,7 +439,7 @@ export function Header() {
                     className="rounded-2xl bg-card p-3 text-center text-sm font-medium shadow-sm"
                   >
                     <img
-                      src={c.image}
+                      src={resolveImg(c.image)}
                       alt=""
                       className="mx-auto mb-2 h-14 w-14 rounded-xl object-cover"
                     />

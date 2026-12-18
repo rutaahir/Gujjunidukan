@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { categories, products, vendors } from "@/lib/data";
-import { img } from "@/lib/images";
+import { img, resolveImg } from "@/lib/images";
 import { useStore } from "@/lib/store";
 import { ProductCard } from "@/components/shop/ProductCard";
 import { Reveal, SectionTitle } from "@/components/shop/bits";
@@ -97,7 +97,7 @@ function CategoryRail() {
               >
                 <span className="relative grid h-16 w-16 place-items-center overflow-hidden rounded-full bg-pearl-gradient transition duration-300 group-hover:scale-105">
                   <img
-                    src={c.image}
+                    src={resolveImg(c.image)}
                     alt={c.name}
                     className={cn(
                       "h-full w-full mix-blend-multiply",
@@ -160,7 +160,7 @@ function Campaigns() {
           <Reveal key={b.id} delay={i * 0.12}>
             <TiltCard className="group relative h-48 overflow-hidden rounded-3xl shadow-luxe md:h-52">
               <img
-                src={b.image}
+                src={resolveImg(b.image)}
                 alt={b.title || "Promotional banner"}
                 className="absolute inset-0 h-full w-full object-cover transition duration-1000 group-hover:scale-110"
               />
@@ -234,13 +234,15 @@ function Campaigns() {
 function Trending() {
   const catalogProducts = useStore((s) => s.catalogProducts);
   const list = [...catalogProducts]
-    .filter(
-      (p) =>
+    .filter((p) => {
+      const resolved = resolveImg(p.image);
+      return (
         p.stock > 0 &&
-        p.image !== img.bannerPhone &&
-        p.image !== img.bannerFashion &&
-        p.image !== img.bannerLiving,
-    )
+        resolved !== img.bannerPhone &&
+        resolved !== img.bannerFashion &&
+        resolved !== img.bannerLiving
+      );
+    })
     .sort((a, b) => b.reviews - a.reviews)
     .slice(0, 6);
   return (

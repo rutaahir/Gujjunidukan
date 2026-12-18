@@ -42,7 +42,7 @@ import {
 } from "recharts";
 import { toast } from "sonner";
 import { categories, inr, products as seedProducts, type CategoryId, type Product } from "@/lib/data";
-import { img } from "@/lib/images";
+import { img, resolveImg } from "@/lib/images";
 import { demoOrders, salesSeries } from "@/lib/demo";
 import { COUPONS, commissionFor } from "@/lib/pricing";
 import { useStore, type PromoBanner } from "@/lib/store";
@@ -1283,7 +1283,7 @@ function Admin() {
                           <td className="flex items-center gap-3">
                             {p.image && (
                               <img
-                                src={p.image}
+                                src={resolveImg(p.image)}
                                 alt=""
                                 className="h-9 w-9 rounded-lg bg-muted object-contain"
                               />
@@ -1419,7 +1419,7 @@ function Admin() {
                         <td className="flex items-center gap-3">
                           {cat.image && (
                             <img
-                              src={cat.image}
+                              src={resolveImg(cat.image)}
                               alt=""
                               className="h-9 w-9 rounded-lg bg-muted object-cover"
                             />
@@ -1439,7 +1439,7 @@ function Admin() {
                                   mode: "edit",
                                   id: cat.id,
                                   name: cat.name,
-                                  image: cat.image || img.watch,
+                                  image: resolveImg(cat.image || img.watch),
                                   commissionRate: String(cat.commissionRate),
                                   displayOrder: String(cat.displayOrder),
                                 })
@@ -1460,7 +1460,7 @@ function Admin() {
                                     next.map((c) => ({
                                       id: c.id,
                                       name: c.name,
-                                      image: c.image || img.watch,
+                                      image: resolveImg(c.image || img.watch),
                                       commissionRate: c.commissionRate,
                                       displayOrder: c.displayOrder,
                                       productCount: c.productCount,
@@ -1535,7 +1535,7 @@ function Admin() {
                         fresh.map((c) => ({
                           id: c.id,
                           name: c.name,
-                          image: c.image || img.watch,
+                          image: resolveImg(c.image || img.watch),
                           commissionRate: c.commissionRate,
                           displayOrder: c.displayOrder,
                           productCount: c.productCount,
@@ -1554,7 +1554,7 @@ function Admin() {
                       {
                         id: slug || `cat-${Date.now()}`,
                         name: catModal.name.trim(),
-                        image: catModal.image.trim() || img.watch,
+                        image: resolveImg(catModal.image.trim() || img.watch),
                         commissionRate,
                         displayOrder,
                         productCount: 0,
@@ -1580,7 +1580,7 @@ function Admin() {
                         fresh.map((c) => ({
                           id: c.id,
                           name: c.name,
-                          image: c.image || img.watch,
+                          image: resolveImg(c.image || img.watch),
                           commissionRate: c.commissionRate,
                           displayOrder: c.displayOrder,
                           productCount: c.productCount,
@@ -2539,7 +2539,7 @@ function Admin() {
               <div className="group relative h-48 overflow-hidden rounded-3xl shadow-luxe md:h-52">
                 {bannerForm.image ? (
                   <img
-                    src={bannerForm.image}
+                    src={resolveImg(bannerForm.image)}
                     alt={bannerForm.title || "Banner preview"}
                     className="absolute inset-0 h-full w-full object-cover"
                   />
@@ -2617,7 +2617,7 @@ function Admin() {
                 >
                   <div className="relative h-32 w-full overflow-hidden bg-muted">
                     <img
-                      src={b.image}
+                      src={resolveImg(b.image)}
                       alt={b.title || "Banner"}
                       className="h-full w-full object-cover"
                     />
