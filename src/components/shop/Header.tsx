@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { categories, products, inr } from "@/lib/data";
-import { resolveImg } from "@/lib/images";
+import { resolveCategoryImg, resolveImg } from "@/lib/images";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 
@@ -201,9 +201,9 @@ export function Header() {
                               className="flex items-center gap-2 rounded-xl p-1.5 text-left text-xs hover:bg-muted"
                             >
                               <img
-                                src={resolveImg(c.image)}
+                                src={resolveCategoryImg(c.id, c.image)}
                                 alt=""
-                                className="h-7 w-7 rounded-lg bg-muted object-cover"
+                                className="h-7 w-7 rounded-lg bg-pearl-gradient object-contain p-0.5 mix-blend-multiply"
                               />
                               <span className="truncate font-medium">{c.name}</span>
                             </button>
@@ -439,9 +439,9 @@ export function Header() {
                     className="rounded-2xl bg-card p-3 text-center text-sm font-medium shadow-sm"
                   >
                     <img
-                      src={resolveImg(c.image)}
+                      src={resolveCategoryImg(c.id, c.image)}
                       alt=""
-                      className="mx-auto mb-2 h-14 w-14 rounded-xl object-cover"
+                      className="mx-auto mb-2 h-14 w-14 rounded-xl bg-pearl-gradient object-contain p-1 mix-blend-multiply"
                     />
                     {c.name}
                   </Link>

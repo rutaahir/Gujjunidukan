@@ -14,14 +14,13 @@ import {
   ChevronRight,
   Crown,
   Flame,
-  LayoutGrid,
   Sparkles,
   Zap,
   CookingPot,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { categories, products, vendors } from "@/lib/data";
-import { img, resolveImg } from "@/lib/images";
+import { img, resolveCategoryImg, resolveImg } from "@/lib/images";
 import { useStore } from "@/lib/store";
 import { ProductCard } from "@/components/shop/ProductCard";
 import { Reveal, SectionTitle } from "@/components/shop/bits";
@@ -62,57 +61,133 @@ function Index() {
 function CategoryRail() {
   const catalogCategories = useStore((s) => s.catalogCategories);
   const sourceCats = catalogCategories.length > 0 ? catalogCategories : categories;
-  const items = [
-    ...sourceCats.map((c) => ({ ...c, isMore: false })),
-    { id: "more", name: "More", image: "", isMore: true },
-  ];
+  const repeated = Array.from({ length: 6 }, () => sourceCats).flat();
+
+  const railRef = useRef<HTMLDivElement>(null);
+  const pausedRef = useRef(false);
+  const touchingRef = useRef(false);
+  const resumeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const el = railRef.current;
+    if (!el) return;
+
+    const half = el.scrollWidth / 2;
+    if (half > 0 && el.scrollLeft < 2) {
+      el.scrollLeft = half / 2;
+    }
+
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      return;
+    }
+
+    let rafId = 0;
+    let last = performance.now();
+    let carry = 0;
+    const pxPerSec = 42;
+
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+
+      if (!pausedRef.current && !touchingRef.current) {
+        carry += pxPerSec * dt;
+        const step = Math.trunc(carry);
+        if (step >= 1) {
+          carry -= step;
+          el.scrollLeft += step;
+          const currentHalf = el.scrollWidth / 2;
+          if (currentHalf > 0) {
+            if (el.scrollLeft >= currentHalf) {
+              el.scrollLeft -= currentHalf;
+            } else if (el.scrollLeft <= 1) {
+              el.scrollLeft += currentHalf;
+            }
+          }
+        }
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      cancelAnimationFrame(rafId);
+      if (resumeTimerRef.current !== null) {
+        window.clearTimeout(resumeTimerRef.current);
+      }
+    };
+  }, [sourceCats.length]);
+
+  const handleTouchStart = () => {
+    if (resumeTimerRef.current !== null) {
+      window.clearTimeout(resumeTimerRef.current);
+      resumeTimerRef.current = null;
+    }
+    touchingRef.current = true;
+    pausedRef.current = true;
+  };
+
+  const handleTouchEnd = () => {
+    touchingRef.current = false;
+    if (resumeTimerRef.current !== null) {
+      window.clearTimeout(resumeTimerRef.current);
+    }
+    resumeTimerRef.current = window.setTimeout(() => {
+      pausedRef.current = false;
+      resumeTimerRef.current = null;
+    }, 1200);
+  };
+
+  const handleScroll = () => {
+    if (touchingRef.current) return;
+    const el = railRef.current;
+    if (!el) return;
+    const half = el.scrollWidth / 2;
+    if (half <= 0) return;
+    if (el.scrollLeft >= half) {
+      el.scrollLeft -= half;
+    } else if (el.scrollLeft <= 1) {
+      el.scrollLeft += half;
+    }
+  };
 
   return (
-    <div className="relative z-10 w-full px-4 pt-24 md:px-8 md:pt-28">
-      <motion.div
-        initial={{ opacity: 0, y: 40 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0, duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
-        className="glass overflow-hidden rounded-[2.5rem] px-3 py-3 shadow-luxe md:px-6"
+    <div className="relative z-10 w-full pt-24">
+      <div
+        ref={railRef}
+        onMouseEnter={() => {
+          pausedRef.current = true;
+        }}
+        onMouseLeave={() => {
+          if (!touchingRef.current) pausedRef.current = false;
+        }}
+        onTouchStart={handleTouchStart}
+        onTouchEnd={handleTouchEnd}
+        onTouchCancel={handleTouchEnd}
+        onScroll={handleScroll}
+        className="no-scrollbar flex w-full touch-pan-x items-center gap-2 overflow-x-auto px-4 py-3 md:gap-4 md:px-8"
       >
-        <div className="flex w-max animate-marquee items-center gap-3 py-2 hover:[animation-play-state:paused]">
-          {[...items, ...items].map((c, i) =>
-            c.isMore ? (
-              <Link
-                key={`more-${i}`}
-                to="/shop"
-                className="group flex min-w-[116px] shrink-0 flex-col items-center gap-2 rounded-[1.75rem] px-3 py-2.5 transition duration-300 hover:-translate-y-1 hover:bg-card hover:shadow-md"
-              >
-                <span className="grid h-16 w-16 place-items-center rounded-full bg-muted transition duration-300 group-hover:scale-105">
-                  <LayoutGrid className="h-7 w-7 text-navy" />
-                </span>
-                <span className="text-sm font-medium">More</span>
-              </Link>
-            ) : (
-              <Link
-                key={`${c.id}-${i}`}
-                to="/shop"
-                search={{ cat: c.id }}
-                className="group flex min-w-[116px] shrink-0 flex-col items-center gap-2 rounded-[1.75rem] px-3 py-2.5 transition duration-300 hover:-translate-y-1 hover:bg-card hover:shadow-md"
-              >
-                <span className="relative grid h-16 w-16 place-items-center overflow-hidden rounded-full bg-pearl-gradient transition duration-300 group-hover:scale-105">
-                  <img
-                    src={resolveImg(c.image)}
-                    alt={c.name}
-                    className={cn(
-                      "h-full w-full mix-blend-multiply",
-                      c.id === "mobiles"
-                        ? "scale-[2.2] object-cover object-[78%_40%]"
-                        : "object-contain",
-                    )}
-                  />
-                </span>
-                <span className="text-sm font-medium group-hover:font-semibold">{c.name}</span>
-              </Link>
-            ),
-          )}
-        </div>
-      </motion.div>
+        {repeated.map((c, i) => (
+          <Link
+            key={`${c.id}-${i}`}
+            to="/shop"
+            search={{ cat: c.id }}
+            className="group flex min-w-[92px] shrink-0 flex-col items-center gap-2 rounded-2xl px-2 py-2 transition duration-300 hover:-translate-y-1 md:min-w-[112px]"
+          >
+            <span className="relative grid h-16 w-16 place-items-center overflow-hidden rounded-full bg-card shadow-sm ring-1 ring-border/60 transition duration-300 group-hover:scale-105 group-hover:shadow-md">
+              <img
+                src={resolveCategoryImg(c.id, c.image)}
+                alt={c.name}
+                draggable={false}
+                className="h-full w-full object-contain p-1.5 mix-blend-multiply"
+              />
+            </span>
+            <span className="whitespace-nowrap text-xs font-medium group-hover:font-semibold md:text-sm">
+              {c.name}
+            </span>
+          </Link>
+        ))}
+      </div>
     </div>
   );
 }
@@ -246,7 +321,7 @@ function Trending() {
     .sort((a, b) => b.reviews - a.reviews)
     .slice(0, 6);
   return (
-    <section className="mt-20 w-full px-4 md:px-8">
+    <section className="mt-10 w-full px-4 md:mt-12 md:px-8">
       <SectionTitle
         title={
           <span className="flex items-center gap-2">

@@ -41,7 +41,7 @@ export const categories: {
   {
     id: "mobiles",
     name: "Mobiles",
-    image: img.bannerPhone,
+    image: img.phone,
     blurb: "Flagship smartphones and accessories.",
     subs: ["Smartphones", "Accessories"],
   },

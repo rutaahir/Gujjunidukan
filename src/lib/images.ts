@@ -10,6 +10,7 @@ import lamp from "@/assets/p/lamp.jpg";
 import beauty from "@/assets/p/beauty.jpg";
 import teddy from "@/assets/p/teddy.jpg";
 import books from "@/assets/p/books.jpg";
+import phone from "@/assets/p/phone.jpg";
 import hero from "@/assets/hero.jpg";
 import bannerPhone from "@/assets/banner-phone.jpg";
 import bannerFashion from "@/assets/banner-fashion.jpg";
@@ -28,6 +29,7 @@ export const img = {
   beauty,
   teddy,
   books,
+  phone,
   hero,
   bannerPhone,
   bannerFashion,
@@ -36,9 +38,18 @@ export const img = {
 
 export function resolveImg(value?: string | null): string {
   const map = img as Record<string, string>;
-  if (!value) return map.watch;
+  if (!value) return img.watch;
   if (/^(https?:)?\/\//.test(value) || value.startsWith("data:")) return value;
   const base = value.split("/").pop()!.replace(/\.(jpe?g|png|webp)$/i, "");
   const camel = base.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
   return map[base] ?? map[camel] ?? value;
+}
+
+export function resolveCategoryImg(id?: string | null, value?: string | null): string {
+  const resolved = resolveImg(value);
+  if (resolved === img.bannerFashion) return img.dress;
+  if (resolved === img.bannerLiving) return img.lamp;
+  if (resolved === img.bannerPhone) return id === "electronics" ? img.headphones : img.phone;
+  if (resolved === img.hero) return img.watch;
+  return resolved;
 }
