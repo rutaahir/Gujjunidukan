@@ -51,6 +51,30 @@ export type PromoBanner = {
   active: boolean;
 };
 
+export type FlashSaleConfig = {
+  active: boolean;
+  badgeText: string;
+  title: string;
+  highlight: string;
+  subtitle: string;
+  ctaText: string;
+  endsAt: string;
+  productIds: string[];
+  maxProducts: number;
+};
+
+export const defaultFlashSale: FlashSaleConfig = {
+  active: true,
+  badgeText: "Flash Sale",
+  title: "Exclusive",
+  highlight: "Deals",
+  subtitle: "Ends tonight at midnight.",
+  ctaText: "Shop all deals",
+  endsAt: "",
+  productIds: [],
+  maxProducts: 4,
+};
+
 const defaultPromoBanners: PromoBanner[] = [
   {
     id: "banner-1",
@@ -125,6 +149,9 @@ type State = {
   updatePromoBanner: (id: string, patch: Partial<PromoBanner>) => void;
   deletePromoBanner: (id: string) => void;
   resetPromoBanners: () => void;
+  flashSale: FlashSaleConfig;
+  updateFlashSale: (patch: Partial<FlashSaleConfig>) => void;
+  resetFlashSale: () => void;
   setCatalog: (products: Product[], vendors?: Vendor[]) => void;
   setCatalogCategories: (categories: CatalogCategory[]) => void;
   getProductById: (id: string) => Product | undefined;
@@ -306,6 +333,10 @@ export const useStore = create<State>()(
       deletePromoBanner: (id) =>
         set((s) => ({ promoBanners: s.promoBanners.filter((b) => b.id !== id) })),
       resetPromoBanners: () => set({ promoBanners: defaultPromoBanners }),
+      flashSale: defaultFlashSale,
+      updateFlashSale: (patch) =>
+        set((s) => ({ flashSale: { ...s.flashSale, ...patch } })),
+      resetFlashSale: () => set({ flashSale: defaultFlashSale }),
       add: (id, qty = 1, variant, maxStock = 10) =>
         set((s) => {
           const cap = Math.max(1, Math.min(10, maxStock));

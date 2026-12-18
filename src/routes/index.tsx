@@ -47,7 +47,7 @@ export const Route = createFileRoute("/")({
 
 function Index() {
   return (
-    <div className="overflow-x-hidden">
+    <div className="overflow-x-clip">
       <CategoryRail />
       <Trending />
       <Campaigns />
@@ -152,7 +152,7 @@ function CategoryRail() {
   };
 
   return (
-    <div className="relative z-10 w-full pt-24">
+    <div className="relative z-10 w-full pt-20 md:pt-24">
       <div
         ref={railRef}
         onMouseEnter={() => {
@@ -350,96 +350,215 @@ function Trending() {
 
 function BestSellers() {
   const rail = useRef<HTMLDivElement>(null);
+  const pausedRef = useRef(false);
+  const resumeTimerRef = useRef<number | null>(null);
   const catalogProducts = useStore((s) => s.catalogProducts);
   const list = [...catalogProducts]
     .filter((p) => p.stock > 0)
     .sort((a, b) => b.rating - a.rating)
     .slice(0, 10);
+
+  const scrollByPage = (dir: -1 | 1, manual = false) => {
+    const el = rail.current;
+    if (!el) return;
+    if (manual) {
+      pausedRef.current = true;
+      if (resumeTimerRef.current !== null) {
+        window.clearTimeout(resumeTimerRef.current);
+      }
+      resumeTimerRef.current = window.setTimeout(() => {
+        pausedRef.current = false;
+        resumeTimerRef.current = null;
+      }, 4500);
+    }
+    const max = el.scrollWidth - el.clientWidth;
+    if (max <= 4) return;
+    if (dir < 0 && el.scrollLeft <= 4) {
+      el.scrollTo({ left: max, behavior: "smooth" });
+    } else if (dir > 0 && el.scrollLeft >= max - 4) {
+      el.scrollTo({ left: 0, behavior: "smooth" });
+    } else {
+      el.scrollBy({ left: dir * el.clientWidth, behavior: "smooth" });
+    }
+  };
+
+  useEffect(() => {
+    if (list.length <= 1) return;
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      return;
+    }
+
+    const id = window.setInterval(() => {
+      if (pausedRef.current) return;
+      const el = rail.current;
+      if (!el) return;
+      const max = el.scrollWidth - el.clientWidth;
+      if (max <= 4) return;
+      if (el.scrollLeft >= max - 4) {
+        el.scrollTo({ left: 0, behavior: "smooth" });
+      } else {
+        el.scrollBy({ left: el.clientWidth, behavior: "smooth" });
+      }
+    }, 3500);
+
+    return () => {
+      window.clearInterval(id);
+      if (resumeTimerRef.current !== null) {
+        window.clearTimeout(resumeTimerRef.current);
+      }
+    };
+  }, [list.length]);
+
   return (
-    <section className="mt-24 w-full px-4 md:px-8">
-      <SectionTitle
-        eyebrow="Best Sellers"
-        title="Loved Beyond Measure"
-        right={
-          <div className="flex gap-2">
-            <button
-              onClick={() => rail.current?.scrollBy({ left: -600, behavior: "smooth" })}
-              aria-label="Scroll left"
-              className="grid h-11 w-11 place-items-center rounded-full border border-border bg-card"
+    <section className="mt-20 w-full px-4 md:mt-24 md:px-8">
+      <SectionTitle eyebrow="Best Sellers" title="Loved Beyond Measure" />
+      <div
+        className="relative"
+        onMouseEnter={() => {
+          pausedRef.current = true;
+        }}
+        onMouseLeave={() => {
+          pausedRef.current = false;
+        }}
+        onTouchStart={() => {
+          if (resumeTimerRef.current !== null) {
+            window.clearTimeout(resumeTimerRef.current);
+            resumeTimerRef.current = null;
+          }
+          pausedRef.current = true;
+        }}
+        onTouchEnd={() => {
+          if (resumeTimerRef.current !== null) {
+            window.clearTimeout(resumeTimerRef.current);
+          }
+          resumeTimerRef.current = window.setTimeout(() => {
+            pausedRef.current = false;
+            resumeTimerRef.current = null;
+          }, 3000);
+        }}
+      >
+        <button
+          type="button"
+          onClick={() => scrollByPage(-1, true)}
+          aria-label="Scroll left"
+          className="absolute -left-2 top-[34%] z-10 grid h-10 w-10 -translate-y-1/2 place-items-center rounded-full border border-border/80 bg-card/95 text-navy shadow-luxe backdrop-blur-md transition duration-200 hover:scale-110 hover:border-navy hover:bg-navy hover:text-pearl md:-left-4 md:top-1/2 md:h-11 md:w-11"
+        >
+          <ChevronLeft className="h-5 w-5" />
+        </button>
+        <div
+          ref={rail}
+          className="no-scrollbar flex snap-x snap-mandatory gap-3 overflow-x-auto scroll-smooth pb-2 touch-pan-x sm:gap-4 lg:gap-5"
+        >
+          {list.map((p, i) => (
+            <div
+              key={p.id}
+              className="w-[calc((100%-12px)/2)] shrink-0 snap-start sm:w-[calc((100%-32px)/3)] lg:w-[calc((100%-60px)/4)] xl:w-[calc((100%-80px)/5)]"
             >
-              <ChevronLeft className="h-5 w-5" />
-            </button>
-            <button
-              onClick={() => rail.current?.scrollBy({ left: 600, behavior: "smooth" })}
-              aria-label="Scroll right"
-              className="grid h-11 w-11 place-items-center rounded-full bg-navy text-pearl"
-            >
-              <ChevronRight className="h-5 w-5" />
-            </button>
-          </div>
-        }
-      />
-      <div ref={rail} className="no-scrollbar -mx-4 flex snap-x gap-5 overflow-x-auto px-4 pb-4">
-        {list.map((p, i) => (
-          <div key={p.id} className="w-64 shrink-0 snap-start">
-            <ProductCard product={p} index={i} />
-          </div>
-        ))}
+              <ProductCard product={p} index={i} />
+            </div>
+          ))}
+        </div>
+        <button
+          type="button"
+          onClick={() => scrollByPage(1, true)}
+          aria-label="Scroll right"
+          className="absolute -right-2 top-[34%] z-10 grid h-10 w-10 -translate-y-1/2 place-items-center rounded-full border border-border/80 bg-navy/95 text-pearl shadow-luxe backdrop-blur-md transition duration-200 hover:scale-110 hover:border-gold hover:bg-gold hover:text-navy md:-right-4 md:top-1/2 md:h-11 md:w-11"
+        >
+          <ChevronRight className="h-5 w-5" />
+        </button>
       </div>
     </section>
   );
 }
 
 function FlashDeals() {
-  const [h, m, s] = useCountdown();
+  const flashSale = useStore((s) => s.flashSale);
   const catalogProducts = useStore((st) => st.catalogProducts);
-  const deals = [...catalogProducts]
-    .filter((p) => p.stock > 0)
-    .sort((a, b) => a.price / a.mrp - b.price / b.mrp)
-    .slice(0, 4);
+  const { days, hours, minutes, seconds, hasDays } = useCountdown(flashSale.endsAt);
+
+  if (!flashSale.active) return null;
+
+  const inStock = catalogProducts.filter((p) => p.stock > 0);
+  const curated = flashSale.productIds
+    .map((id) => inStock.find((p) => p.id === id))
+    .filter((p): p is NonNullable<typeof p> => Boolean(p));
+
+  const deals = (
+    curated.length > 0
+      ? curated
+      : [...inStock].sort((a, b) => a.price / a.mrp - b.price / b.mrp)
+  ).slice(0, Math.max(1, flashSale.maxProducts || 4));
+
+  if (deals.length === 0) return null;
+
+  const timerUnits = hasDays
+    ? [
+        [days, "Days"],
+        [hours, "Hrs"],
+        [minutes, "Min"],
+        [seconds, "Sec"],
+      ]
+    : [
+        [hours, "Hrs"],
+        [minutes, "Min"],
+        [seconds, "Sec"],
+      ];
+
   return (
-    <section className="mt-24 w-full px-4 md:px-8">
-      <div className="grid gap-6 rounded-[2.5rem] bg-pearl-gradient p-6 shadow-luxe ring-1 ring-border md:grid-cols-[360px_1fr] md:p-10">
+    <section className="mt-14 w-full px-4 md:mt-20 md:px-8">
+      <div className="grid items-center gap-5 rounded-3xl bg-pearl-gradient p-4 shadow-luxe ring-1 ring-border sm:p-6 lg:grid-cols-[290px_1fr] lg:gap-7 lg:rounded-[2rem] lg:p-7">
         <Reveal className="flex flex-col justify-center">
-          <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.3em] text-sale">
-            <Zap className="h-4 w-4 fill-sale" /> Flash Sale
-          </p>
-          <h2 className="mt-3 font-display text-5xl">
-            Exclusive
-            <br />
-            <i className="text-gold-gradient">Deals</i>
-          </h2>
-          <p className="mt-3 text-muted-foreground">Ends tonight at midnight.</p>
-          <div className="mt-6 flex gap-3">
-            {[
-              [h, "Hrs"],
-              [m, "Min"],
-              [s, "Sec"],
-            ].map(([v, l]) => (
-              <div key={l} className="w-20 rounded-2xl bg-navy py-3 text-center text-pearl">
+          <div className="flex flex-wrap items-center justify-between gap-2 lg:block">
+            <div>
+              <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.25em] text-sale">
+                <Zap className="h-3.5 w-3.5 fill-sale" /> {flashSale.badgeText || "Flash Sale"}
+              </p>
+              <h2 className="mt-1.5 font-display text-3xl leading-tight sm:text-4xl">
+                {flashSale.title}{" "}
+                <i className="text-gold-gradient">{flashSale.highlight}</i>
+              </h2>
+              {flashSale.subtitle && (
+                <p className="mt-1 text-xs text-muted-foreground sm:text-sm">
+                  {flashSale.subtitle}
+                </p>
+              )}
+            </div>
+            <Link
+              to="/deals"
+              className="inline-flex w-fit items-center gap-1.5 rounded-full bg-gold-gradient px-4 py-2 text-xs font-semibold text-gold-foreground shadow-gold transition hover:scale-[1.02] lg:hidden"
+            >
+              {flashSale.ctaText || "Shop all deals"} <ArrowRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+          <div className="mt-3.5 flex gap-2 sm:mt-4 sm:gap-2.5">
+            {timerUnits.map(([v, l]) => (
+              <div
+                key={l}
+                className="min-w-[3.25rem] flex-1 rounded-xl bg-navy px-2 py-2 text-center text-pearl sm:max-w-[4.25rem] sm:flex-none sm:py-2.5"
+              >
                 <AnimatePresence mode="popLayout">
                   <motion.p
                     key={v}
-                    initial={{ y: -20, opacity: 0 }}
+                    initial={{ y: -14, opacity: 0 }}
                     animate={{ y: 0, opacity: 1 }}
-                    exit={{ y: 20, opacity: 0 }}
-                    className="font-display text-3xl"
+                    exit={{ y: 14, opacity: 0 }}
+                    className="font-display text-xl leading-none sm:text-2xl"
                   >
                     {v}
                   </motion.p>
                 </AnimatePresence>
-                <p className="text-[10px] uppercase tracking-widest text-gold-soft">{l}</p>
+                <p className="mt-1 text-[9px] uppercase tracking-widest text-gold-soft">{l}</p>
               </div>
             ))}
           </div>
           <Link
             to="/deals"
-            className="mt-8 inline-flex w-fit items-center gap-2 rounded-full bg-gold-gradient px-7 py-3.5 font-semibold text-gold-foreground shadow-gold"
+            className="mt-5 hidden w-fit items-center gap-2 rounded-full bg-gold-gradient px-6 py-2.5 text-sm font-semibold text-gold-foreground shadow-gold transition hover:scale-[1.02] lg:inline-flex"
           >
-            Shop all deals <ArrowRight className="h-4 w-4" />
+            {flashSale.ctaText || "Shop all deals"} <ArrowRight className="h-4 w-4" />
           </Link>
         </Reveal>
-        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
           {deals.map((p, i) => (
             <ProductCard key={p.id} product={p} index={i} />
           ))}

@@ -26,6 +26,8 @@ import {
   Trash2,
   Search,
   Eye,
+  Zap,
+  ArrowRight,
 } from "lucide-react";
 import { useEffect, useState, useTransition } from "react";
 import {
@@ -41,11 +43,19 @@ import {
   CartesianGrid,
 } from "recharts";
 import { toast } from "sonner";
-import { categories, inr, products as seedProducts, type CategoryId, type Product } from "@/lib/data";
+import {
+  categories,
+  discount,
+  inr,
+  products as seedProducts,
+  type CategoryId,
+  type Product,
+} from "@/lib/data";
 import { img, resolveImg } from "@/lib/images";
 import { demoOrders, salesSeries } from "@/lib/demo";
 import { COUPONS, commissionFor } from "@/lib/pricing";
-import { useStore, type PromoBanner } from "@/lib/store";
+import { useStore, type FlashSaleConfig, type PromoBanner } from "@/lib/store";
+import { useCountdown } from "@/lib/use-countdown";
 import { DashShell, Panel, Stat, tableCls } from "@/components/shop/DashShell";
 import { cn } from "@/lib/utils";
 import {
@@ -99,6 +109,7 @@ const items = [
   ["payouts", Wallet, "Payouts"],
   ["coupons", Tag, "Coupons"],
   ["banners", Megaphone, "Banners & Ads"],
+  ["flash-sale", Zap, "Flash Sale"],
 ] as const;
 type K = (typeof items)[number][0];
 
@@ -123,9 +134,23 @@ function Admin() {
   const [tab, setTab] = useState<K>("overview");
   const user = useStore((s) => s.user);
   const commission = useStore((s) => s.commission);
-  const { setCommission, addPromoBanner, updatePromoBanner, deletePromoBanner, resetPromoBanners } =
-    useStore.getState();
+  const {
+    setCommission,
+    addPromoBanner,
+    updatePromoBanner,
+    deletePromoBanner,
+    resetPromoBanners,
+    updateFlashSale,
+    resetFlashSale,
+  } = useStore.getState();
   const promoBanners = useStore((s) => s.promoBanners);
+  const flashSale = useStore((s) => s.flashSale);
+  const [flashDraft, setFlashDraft] = useState<FlashSaleConfig>(flashSale);
+  const [flashProdSearch, setFlashProdSearch] = useState("");
+  const previewTimer = useCountdown(flashDraft.endsAt);
+  useEffect(() => {
+    setFlashDraft(flashSale);
+  }, [flashSale]);
   const [editingBannerId, setEditingBannerId] = useState<string | null>(null);
   const emptyBannerForm = {
     title: "",
@@ -2700,6 +2725,309 @@ function Admin() {
                   </div>
                 </div>
               ))}
+            </div>
+          </Panel>
+        </div>
+      )}
+
+      {tab === "flash-sale" && (
+        <div className="space-y-6">
+          <div className="grid gap-6 lg:grid-cols-2">
+            <Panel
+              title="Flash Sale Configuration"
+              action={
+                <button
+                  type="button"
+                  onClick={() => {
+                    resetFlashSale();
+                    toast.success("Restored default Flash Sale settings");
+                  }}
+                  className="rounded-full border border-border px-4 py-1.5 text-xs font-medium hover:bg-muted"
+                >
+                  Reset Defaults
+                </button>
+              }
+            >
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  updateFlashSale({
+                    ...flashDraft,
+                    badgeText: flashDraft.badgeText.trim() || "Flash Sale",
+                    title: flashDraft.title.trim() || "Exclusive",
+                    highlight: flashDraft.highlight.trim() || "Deals",
+                    ctaText: flashDraft.ctaText.trim() || "Shop all deals",
+                  });
+                  toast.success("Flash Sale updated on storefront");
+                }}
+                className="space-y-4"
+              >
+                <label className="flex cursor-pointer items-center justify-between rounded-2xl border border-border bg-background/60 px-4 py-3 text-sm font-medium">
+                  <span>Show Flash Sale Section on Homepage</span>
+                  <input
+                    type="checkbox"
+                    checked={flashDraft.active}
+                    onChange={(e) => setFlashDraft({ ...flashDraft, active: e.target.checked })}
+                    className="h-4 w-4 accent-gold"
+                  />
+                </label>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="text-sm">
+                    <span className="mb-1 block text-muted-foreground">Badge Text</span>
+                    <input
+                      value={flashDraft.badgeText}
+                      onChange={(e) =>
+                        setFlashDraft({ ...flashDraft, badgeText: e.target.value })
+                      }
+                      placeholder="Flash Sale"
+                      className="w-full rounded-xl border border-border bg-background px-3.5 py-2 text-sm"
+                    />
+                  </label>
+                  <label className="text-sm">
+                    <span className="mb-1 block text-muted-foreground">Button Text</span>
+                    <input
+                      value={flashDraft.ctaText}
+                      onChange={(e) => setFlashDraft({ ...flashDraft, ctaText: e.target.value })}
+                      placeholder="Shop all deals"
+                      className="w-full rounded-xl border border-border bg-background px-3.5 py-2 text-sm"
+                    />
+                  </label>
+                  <label className="text-sm">
+                    <span className="mb-1 block text-muted-foreground">Title</span>
+                    <input
+                      value={flashDraft.title}
+                      onChange={(e) => setFlashDraft({ ...flashDraft, title: e.target.value })}
+                      placeholder="Exclusive"
+                      className="w-full rounded-xl border border-border bg-background px-3.5 py-2 text-sm"
+                    />
+                  </label>
+                  <label className="text-sm">
+                    <span className="mb-1 block text-muted-foreground">Gold Highlight</span>
+                    <input
+                      value={flashDraft.highlight}
+                      onChange={(e) =>
+                        setFlashDraft({ ...flashDraft, highlight: e.target.value })
+                      }
+                      placeholder="Deals"
+                      className="w-full rounded-xl border border-border bg-background px-3.5 py-2 text-sm"
+                    />
+                  </label>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-[1fr_140px]">
+                  <label className="text-sm">
+                    <span className="mb-1 block text-muted-foreground">Subtitle</span>
+                    <input
+                      value={flashDraft.subtitle}
+                      onChange={(e) => setFlashDraft({ ...flashDraft, subtitle: e.target.value })}
+                      placeholder="Ends tonight at midnight."
+                      className="w-full rounded-xl border border-border bg-background px-3.5 py-2 text-sm"
+                    />
+                  </label>
+                  <label className="text-sm">
+                    <span className="mb-1 block text-muted-foreground">Deals Shown</span>
+                    <select
+                      value={flashDraft.maxProducts}
+                      onChange={(e) =>
+                        setFlashDraft({ ...flashDraft, maxProducts: Number(e.target.value) })
+                      }
+                      className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
+                    >
+                      {[2, 4, 6, 8].map((n) => (
+                        <option key={n} value={n}>
+                          {n} products
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+
+                <div className="space-y-2 rounded-2xl border border-border bg-background/60 p-4">
+                  <label className="block text-sm">
+                    <span className="mb-1 block text-muted-foreground">
+                      Countdown End Date &amp; Time (leave empty for daily midnight)
+                    </span>
+                    <input
+                      type="datetime-local"
+                      value={flashDraft.endsAt}
+                      onChange={(e) => setFlashDraft({ ...flashDraft, endsAt: e.target.value })}
+                      className="w-full rounded-xl border border-border bg-background px-3.5 py-2 text-sm"
+                    />
+                  </label>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        ["Daily Midnight", 0],
+                        ["+6 Hours", 6],
+                        ["+24 Hours", 24],
+                        ["+3 Days", 72],
+                      ] as const
+                    ).map(([label, hrs]) => (
+                      <button
+                        key={label}
+                        type="button"
+                        onClick={() => {
+                          if (hrs === 0) {
+                            setFlashDraft({ ...flashDraft, endsAt: "" });
+                            return;
+                          }
+                          const d = new Date(Date.now() + hrs * 3600000);
+                          const pad = (n: number) => String(n).padStart(2, "0");
+                          const local = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+                          setFlashDraft({ ...flashDraft, endsAt: local });
+                        }}
+                        className="rounded-lg border border-border px-2.5 py-1 text-[11px] font-medium hover:border-gold"
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  className="rounded-full bg-gold-gradient px-6 py-2.5 text-sm font-semibold text-navy shadow-gold"
+                >
+                  Save Flash Sale
+                </button>
+              </form>
+            </Panel>
+
+            <Panel title="Live Flash Sale Preview">
+              <div className="rounded-3xl bg-pearl-gradient p-5 ring-1 ring-border">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.25em] text-sale">
+                      <Zap className="h-3.5 w-3.5 fill-sale" />{" "}
+                      {flashDraft.badgeText || "Flash Sale"}
+                    </p>
+                    <h3 className="mt-1.5 font-display text-3xl leading-tight">
+                      {flashDraft.title || "Exclusive"}{" "}
+                      <i className="text-gold-gradient">{flashDraft.highlight || "Deals"}</i>
+                    </h3>
+                    {flashDraft.subtitle && (
+                      <p className="mt-1 text-xs text-muted-foreground">{flashDraft.subtitle}</p>
+                    )}
+                  </div>
+                  <span className="inline-flex items-center gap-1.5 rounded-full bg-gold-gradient px-4 py-2 text-xs font-semibold text-gold-foreground shadow-gold">
+                    {flashDraft.ctaText || "Shop all deals"} <ArrowRight className="h-3.5 w-3.5" />
+                  </span>
+                </div>
+                <div className="mt-4 flex gap-2">
+                  {(previewTimer.hasDays
+                    ? [
+                        [previewTimer.days, "Days"],
+                        [previewTimer.hours, "Hrs"],
+                        [previewTimer.minutes, "Min"],
+                        [previewTimer.seconds, "Sec"],
+                      ]
+                    : [
+                        [previewTimer.hours, "Hrs"],
+                        [previewTimer.minutes, "Min"],
+                        [previewTimer.seconds, "Sec"],
+                      ]
+                  ).map(([v, l]) => (
+                    <div
+                      key={l}
+                      className="min-w-[3.25rem] rounded-xl bg-navy px-2.5 py-2 text-center text-pearl"
+                    >
+                      <p className="font-display text-xl leading-none">{v}</p>
+                      <p className="mt-1 text-[9px] uppercase tracking-widest text-gold-soft">
+                        {l}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+                <p className="mt-4 text-xs text-muted-foreground">
+                  {flashDraft.productIds.length > 0
+                    ? `Showing ${flashDraft.productIds.length} admin-curated product(s) (up to ${flashDraft.maxProducts}).`
+                    : `Auto mode: showing top ${flashDraft.maxProducts} highest-discount in-stock products.`}
+                  {!flashDraft.active && " Currently hidden from homepage."}
+                </p>
+              </div>
+            </Panel>
+          </div>
+
+          <Panel
+            title={`Curated Flash Sale Products (${flashDraft.productIds.length > 0 ? `${flashDraft.productIds.length} selected` : "Auto: Top Discounts"})`}
+            action={
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative">
+                  <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                  <input
+                    value={flashProdSearch}
+                    onChange={(e) => setFlashProdSearch(e.target.value)}
+                    placeholder="Filter products..."
+                    className="rounded-full border border-border bg-background py-1.5 pl-8 pr-3 text-xs"
+                  />
+                </div>
+                {flashDraft.productIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setFlashDraft({ ...flashDraft, productIds: [] })}
+                    className="rounded-full border border-border px-3 py-1.5 text-xs font-medium hover:bg-muted"
+                  >
+                    Clear Selection (Auto)
+                  </button>
+                )}
+              </div>
+            }
+          >
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {catalogProducts
+                .filter(
+                  (p) =>
+                    p.stock > 0 &&
+                    (!flashProdSearch.trim() ||
+                      p.name.toLowerCase().includes(flashProdSearch.toLowerCase()) ||
+                      p.category.toLowerCase().includes(flashProdSearch.toLowerCase())),
+                )
+                .map((p) => {
+                  const selected = flashDraft.productIds.includes(p.id);
+                  const off = discount(p);
+                  return (
+                    <button
+                      type="button"
+                      key={p.id}
+                      onClick={() => {
+                        const next = selected
+                          ? flashDraft.productIds.filter((id) => id !== p.id)
+                          : [...flashDraft.productIds, p.id];
+                        setFlashDraft({ ...flashDraft, productIds: next });
+                      }}
+                      className={cn(
+                        "flex items-center gap-3 rounded-2xl border p-2.5 text-left transition",
+                        selected
+                          ? "border-gold bg-gold/10 ring-1 ring-gold/40"
+                          : "border-border bg-card hover:border-gold/50",
+                      )}
+                    >
+                      <img
+                        src={resolveImg(p.image)}
+                        alt={p.name}
+                        className="h-12 w-12 shrink-0 rounded-xl bg-pearl-gradient object-contain p-1 mix-blend-multiply"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-semibold">{p.name}</p>
+                        <p className="text-[11px] text-muted-foreground">
+                          {inr(p.price)}{" "}
+                          {off > 0 && <span className="font-semibold text-sale">-{off}%</span>}
+                        </p>
+                      </div>
+                      <span
+                        className={cn(
+                          "grid h-5 w-5 shrink-0 place-items-center rounded-full border text-[10px] font-bold",
+                          selected
+                            ? "border-gold bg-gold text-navy"
+                            : "border-border text-transparent",
+                        )}
+                      >
+                        ✓
+                      </span>
+                    </button>
+                  );
+                })}
             </div>
           </Panel>
         </div>

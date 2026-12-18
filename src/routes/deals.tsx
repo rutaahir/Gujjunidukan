@@ -26,11 +26,31 @@ export const Route = createFileRoute("/deals")({
 });
 
 function Deals() {
-  const [h, m, s] = useCountdown();
+  const flashSale = useStore((s) => s.flashSale);
+  const { days, hours, minutes, seconds, hasDays } = useCountdown(flashSale.endsAt);
   const catalogProducts = useStore((st) => st.catalogProducts);
-  const list = [...catalogProducts]
-    .filter((p) => p.stock > 0)
+  const inStock = catalogProducts.filter((p) => p.stock > 0);
+  const pinnedSet = new Set(flashSale.productIds);
+  const pinned = flashSale.productIds
+    .map((id) => inStock.find((p) => p.id === id))
+    .filter((p): p is NonNullable<typeof p> => Boolean(p));
+  const rest = [...inStock]
+    .filter((p) => !pinnedSet.has(p.id))
     .sort((a, b) => discount(b) - discount(a));
+  const list = [...pinned, ...rest];
+  const timerUnits = hasDays
+    ? [
+        [days, "Days"],
+        [hours, "Hours"],
+        [minutes, "Minutes"],
+        [seconds, "Seconds"],
+      ]
+    : [
+        [hours, "Hours"],
+        [minutes, "Minutes"],
+        [seconds, "Seconds"],
+      ];
+
   return (
     <div className="w-full px-4 pt-24 md:px-8 md:pt-28">
       <section className="relative overflow-hidden rounded-[2.5rem] bg-navy-gradient p-10 text-pearl md:p-16">
@@ -44,19 +64,18 @@ function Deals() {
         />
         <div className="relative">
           <p className="flex items-center gap-2 text-sm font-bold uppercase tracking-[0.3em] text-gold-soft">
-            <Zap className="h-4 w-4 fill-gold" /> Flash Sale
+            <Zap className="h-4 w-4 fill-gold" /> {flashSale.badgeText || "Flash Sale"}
           </p>
-          <h1 className="mt-4 font-display text-6xl md:text-7xl">
-            Up to <i className="text-gold-gradient">70% off</i>
+          <h1 className="mt-4 font-display text-5xl md:text-7xl">
+            {flashSale.title} <i className="text-gold-gradient">{flashSale.highlight}</i>
           </h1>
-          <div className="mt-8 flex gap-3">
-            {[
-              [h, "Hours"],
-              [m, "Minutes"],
-              [s, "Seconds"],
-            ].map(([v, l]) => (
+          {flashSale.subtitle && (
+            <p className="mt-2 text-sm text-pearl/75 md:text-base">{flashSale.subtitle}</p>
+          )}
+          <div className="mt-6 flex flex-wrap gap-3">
+            {timerUnits.map(([v, l]) => (
               <div key={l} className="glass rounded-2xl px-5 py-3 text-center text-navy">
-                <p className="font-display text-4xl">{v}</p>
+                <p className="font-display text-3xl md:text-4xl">{v}</p>
                 <p className="text-[10px] uppercase tracking-widest">{l}</p>
               </div>
             ))}

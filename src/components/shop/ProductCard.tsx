@@ -57,8 +57,8 @@ export function ProductCard({
       viewport={{ once: true, margin: "-40px" }}
       transition={{ duration: 0.6, delay: (index % 6) * 0.07, ease: [0.22, 1, 0.36, 1] }}
       className={cn(
-        "group relative overflow-hidden rounded-2xl border border-border/70 bg-card transition-shadow duration-500 hover:shadow-luxe",
-        layout === "list" && "flex",
+        "group relative flex h-full flex-col overflow-hidden rounded-2xl border border-border/70 bg-card transition-shadow duration-500 hover:shadow-luxe",
+        layout === "list" && "flex-row",
       )}
     >
       <div
@@ -99,6 +99,11 @@ export function ProductCard({
             <Heart className={cn("h-4 w-4", wished ? "fill-sale text-sale" : "text-foreground")} />
           </motion.span>
         </button>
+        {product.stock > 0 && product.stock < 10 && (
+          <span className="absolute bottom-2.5 left-3 rounded-md bg-sale/90 px-2 py-0.5 text-[10px] font-semibold text-white transition-opacity duration-300 group-hover:opacity-0">
+            Only {product.stock} left
+          </span>
+        )}
         <div className="absolute inset-x-3 bottom-3 flex translate-y-4 gap-2 opacity-0 transition-all duration-500 group-hover:translate-y-0 group-hover:opacity-100">
           <button
             disabled={out}
@@ -129,34 +134,34 @@ export function ProductCard({
           </button>
         </div>
       </div>
-      <div className="flex flex-1 flex-col p-4">
+      <div className="flex flex-1 flex-col p-3 sm:p-4">
         <Link
           to="/vendor/$id"
           params={{ id: product.vendorId }}
-          className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-gold-deep hover:underline"
+          className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-gold-deep hover:underline sm:text-[11px]"
         >
-          {vendor?.name} {vendor?.verified && <BadgeCheck className="h-3 w-3" />}
+          <span className="truncate">{vendor?.name}</span>{" "}
+          {vendor?.verified && <BadgeCheck className="h-3 w-3 shrink-0" />}
         </Link>
         <Link
           to="/product/$id"
           params={{ id: product.id }}
-          className="mt-1 line-clamp-1 font-medium text-foreground hover:text-gold-deep"
+          className="mt-1 line-clamp-1 text-sm font-medium text-foreground hover:text-gold-deep sm:text-base"
         >
           {product.name}
         </Link>
-        <div className="mt-1.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+        <div className="mt-1.5 flex items-center gap-1 whitespace-nowrap text-[11px] text-muted-foreground sm:gap-1.5 sm:text-xs">
           <Stars value={product.rating} /> {product.rating} ({product.reviews.toLocaleString()})
-        </div>
-        <div className="mt-2 flex items-baseline gap-2">
-          <span className="text-lg font-bold text-foreground">{inr(product.price)}</span>
-          <span className="text-sm text-muted-foreground line-through">{inr(product.mrp)}</span>
         </div>
         {layout === "list" && (
           <p className="mt-2 text-sm text-muted-foreground">{product.description}</p>
         )}
-        {product.stock > 0 && product.stock < 10 && (
-          <p className="mt-1 text-xs font-medium text-sale">Only {product.stock} left</p>
-        )}
+        <div className="mt-auto flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 pt-2 sm:gap-x-2">
+          <span className="text-base font-bold text-foreground sm:text-lg">{inr(product.price)}</span>
+          <span className="text-xs text-muted-foreground line-through sm:text-sm">
+            {inr(product.mrp)}
+          </span>
+        </div>
       </div>
       <AnimatePresence>
         {quick && <QuickView product={product} onClose={() => setQuick(false)} />}
