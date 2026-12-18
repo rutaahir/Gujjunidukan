@@ -14,6 +14,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { Header } from "@/components/shop/Header";
 import { Footer } from "@/components/shop/Footer";
 import { CartDrawer } from "@/components/shop/CartDrawer";
+import { FlyToCartLayer } from "@/components/shop/FlyToCartLayer";
 import { AuthModal } from "@/components/shop/AuthModal";
 import { QuickMenu } from "@/components/shop/QuickMenu";
 import { ScrollProgressBar } from "@/components/shop/bits";
@@ -196,6 +197,7 @@ function RootComponent() {
       )}
       {!isDash && <Header />}
       {!isDash && <CartDrawer />}
+      {!isDash && <FlyToCartLayer />}
       <AuthModal />
       <main className="min-h-screen pb-20 md:pb-0">
         <Outlet />

@@ -293,6 +293,7 @@ export function Header() {
                 {wishCount > 0 && <Badge n={wishCount} />}
               </Link>
               <button
+                data-cart-target="desktop"
                 onClick={() => useStore.getState().setCartOpen(true)}
                 aria-label="Cart"
                 className="relative p-1.5 transition hover:text-gold-deep"
@@ -485,6 +486,7 @@ export function Header() {
           Wishlist
         </Link>
         <button
+          data-cart-target="mobile"
           onClick={() => useStore.getState().setCartOpen(true)}
           className="relative flex flex-col items-center text-[10px]"
         >

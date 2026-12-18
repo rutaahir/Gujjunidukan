@@ -1,13 +1,14 @@
 import { Link } from "@tanstack/react-router";
 import { motion, AnimatePresence } from "framer-motion";
-import { Heart, ShoppingBag, Eye, GitCompare, BadgeCheck } from "lucide-react";
-import { useState } from "react";
+import { Check, Heart, ShoppingBag, Eye, GitCompare, BadgeCheck } from "lucide-react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { discount, inr, type Product } from "@/lib/data";
 import { resolveImg } from "@/lib/images";
 import { toggleWishlistFn } from "@/lib/api";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
+import { triggerFlyToCart } from "./FlyToCartLayer";
 import { SpotlightTilt, Stars } from "./bits";
 import { QuickView } from "./QuickView";
 
@@ -26,6 +27,8 @@ export function ProductCard({
   const { toggleWish, add, setCartOpen, toggleCompare } = useStore.getState();
   const [quick, setQuick] = useState(false);
   const [burst, setBurst] = useState(0);
+  const [packed, setPacked] = useState(false);
+  const imgRef = useRef<HTMLImageElement>(null);
   const vendor = catalogVendors.find((v) => v.id === product.vendorId);
   const off = discount(product);
   const out = product.stock === 0;
@@ -43,8 +46,11 @@ export function ProductCard({
   };
   const addCart = () => {
     const variant = [product.colors[0], product.sizes?.[0]].filter(Boolean).join(" / ") || undefined;
+    triggerFlyToCart(resolveImg(product.image), imgRef.current);
+    setPacked(true);
+    window.setTimeout(() => setPacked(false), 2300);
     add(product.id, 1, variant, product.stock);
-    toast.success("Added to bag", {
+    toast.success("Packed & added to bag", {
       description: product.name,
       action: { label: "View bag", onClick: () => setCartOpen(true) },
     });
@@ -70,6 +76,7 @@ export function ProductCard({
         >
           <Link to="/product/$id" params={{ id: product.id }} aria-label={product.name}>
             <img
+              ref={imgRef}
               src={resolveImg(product.image)}
               alt={product.name}
               loading="lazy"
@@ -125,9 +132,20 @@ export function ProductCard({
             <button
               disabled={out}
               onClick={addCart}
-              className="flex flex-1 items-center justify-center gap-1.5 rounded-full bg-navy py-2 text-xs font-semibold text-pearl transition hover:bg-[#8b5428] active:scale-95 disabled:opacity-50"
+              className={cn(
+                "flex flex-1 items-center justify-center gap-1.5 rounded-full py-2 text-xs font-semibold text-pearl transition active:scale-95 disabled:opacity-50",
+                packed ? "bg-[#8d5529]" : "bg-navy hover:bg-[#8b5428]",
+              )}
             >
-              <ShoppingBag className="h-3.5 w-3.5" /> {out ? "Sold out" : "Quick add"}
+              {packed ? (
+                <>
+                  <Check className="h-3.5 w-3.5" /> Packed!
+                </>
+              ) : (
+                <>
+                  <ShoppingBag className="h-3.5 w-3.5" /> {out ? "Sold out" : "Quick add"}
+                </>
+              )}
             </button>
             <button
               onClick={() => setQuick(true)}
