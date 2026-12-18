@@ -60,7 +60,7 @@ function Deals() {
           transition={{ duration: 1.5 }}
           src={img.bannerLiving}
           alt=""
-          className="absolute inset-0 h-full w-full object-cover"
+          className="animate-ken-burns absolute inset-0 h-full w-full object-cover"
         />
         <div className="relative">
           <p className="flex items-center gap-2 text-sm font-bold uppercase tracking-[0.3em] text-gold-soft">

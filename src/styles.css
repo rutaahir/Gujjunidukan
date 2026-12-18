@@ -148,6 +148,7 @@
     scrollbar-width: none;
     -ms-overflow-style: none;
   }
+
   html::-webkit-scrollbar,
   body::-webkit-scrollbar {
     display: none;
@@ -159,6 +160,7 @@
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
   }
+
   h1,
   h2,
   h3,
@@ -170,88 +172,178 @@
 @utility bg-gold-gradient {
   background-image: var(--gradient-gold);
 }
+
 @utility bg-navy-gradient {
   background-image: var(--gradient-navy);
 }
+
 @utility bg-pearl-gradient {
   background-image: var(--gradient-pearl);
 }
+
 @utility shadow-luxe {
   box-shadow: var(--shadow-luxe);
 }
+
 @utility shadow-gold {
   box-shadow: var(--shadow-gold);
 }
+
 @utility text-gold-gradient {
   background-image: var(--gradient-gold);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
 }
+
 @utility glass {
   background: color-mix(in oklab, var(--pearl) 72%, transparent);
   backdrop-filter: blur(18px) saturate(1.4);
   border: 1px solid color-mix(in oklab, var(--pearl) 80%, transparent);
 }
+
 @utility no-scrollbar {
   scrollbar-width: none;
   -ms-overflow-style: none;
+
   &::-webkit-scrollbar {
     display: none;
   }
 }
+
 @utility shimmer {
   position: relative;
   overflow: hidden;
+
   &::after {
     content: "";
     position: absolute;
     inset: 0;
-    background: linear-gradient(
-      110deg,
-      transparent 30%,
-      color-mix(in oklab, var(--pearl) 55%, transparent) 50%,
-      transparent 70%
-    );
+    background: linear-gradient(110deg,
+        transparent 30%,
+        color-mix(in oklab, var(--pearl) 55%, transparent) 50%,
+        transparent 70%);
     transform: translateX(-100%);
     animation: shimmer 3.2s ease-in-out infinite;
   }
 }
+
 @keyframes shimmer {
+
   60%,
   100% {
     transform: translateX(100%);
   }
 }
+
 @keyframes floaty {
+
   0%,
   100% {
     transform: translateY(0);
   }
+
   50% {
     transform: translateY(-12px);
   }
 }
+
 @keyframes marquee {
   to {
     transform: translateX(-50%);
   }
 }
+
 @keyframes spin-slow {
   to {
     transform: rotate(360deg);
   }
 }
+
+@keyframes spin-reverse {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+
+@keyframes ken-burns {
+  0% {
+    transform: scale(1.02) translate3d(0%, 0%, 0);
+  }
+
+  50% {
+    transform: scale(1.11) translate3d(-1.5%, -1%, 0);
+  }
+
+  100% {
+    transform: scale(1.02) translate3d(0%, 0%, 0);
+  }
+}
+
+@keyframes aura-drift {
+
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+
+  50% {
+    transform: translate3d(24px, -18px, 0) scale(1.08);
+  }
+}
+
+@keyframes border-glide-rtl {
+  0% {
+    transform: translateX(100%);
+  }
+  100% {
+    transform: translateX(-100%);
+  }
+}
+@keyframes border-glide-ltr {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
 @utility animate-floaty {
   animation: floaty 6s ease-in-out infinite;
 }
+
 @utility animate-marquee {
   animation: marquee 40s linear infinite;
 }
+
+@utility animate-marquee-trust {
+  animation: marquee 28s linear infinite;
+}
+
 @utility animate-spin-slow {
   animation: spin-slow 18s linear infinite;
 }
+
+@utility animate-spin-reverse {
+  animation: spin-reverse 26s linear infinite;
+}
+
+@utility animate-ken-burns {
+  animation: ken-burns 18s ease-in-out infinite;
+}
+
+@utility animate-aura {
+  animation: aura-drift 14s ease-in-out infinite;
+}
+
+@utility animate-border-rtl {
+  animation: border-glide-rtl 4.5s linear infinite;
+}
+@utility animate-border-ltr {
+  animation: border-glide-ltr 4.5s linear infinite;
+}
 @media (prefers-reduced-motion: reduce) {
+
   *,
   *::before,
   *::after {

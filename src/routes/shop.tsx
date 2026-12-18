@@ -236,7 +236,7 @@ function Shop() {
             animate={{ opacity: 0.45, scale: 1 }}
             src={resolveImg(category.image)}
             alt=""
-            className="absolute inset-y-0 right-0 h-full w-1/2 object-cover [mask-image:linear-gradient(to_left,black,transparent)]"
+            className="animate-ken-burns absolute inset-y-0 right-0 h-full w-1/2 object-cover [mask-image:linear-gradient(to_left,black,transparent)]"
           />
         )}
         <nav className="relative flex items-center gap-1 text-xs text-pearl/60">

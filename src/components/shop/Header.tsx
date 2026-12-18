@@ -20,6 +20,7 @@ import { categories, products, inr } from "@/lib/data";
 import { resolveCategoryImg, resolveImg } from "@/lib/images";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
+import { MercuryNavbar, type MercuryNavItem } from "./MercuryNavbar";
 
 const cities = ["Ahmedabad", "Mumbai", "Delhi", "Bengaluru", "Dubai", "London", "New York"];
 const nav: { label: string; cat?: string; hot?: boolean; to?: "/" | "/deals" }[] = [
@@ -67,7 +68,27 @@ export function Header() {
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const navigate = useNavigate();
   const path = useRouterState({ select: (s) => s.location.pathname });
+  const searchCat = useRouterState({
+    select: (s) => {
+      const search = s.location.search as Record<string, unknown> | undefined;
+      if (typeof search?.["cat"] === "string") return search["cat"];
+      return new URLSearchParams(s.location.searchStr).get("cat") ?? undefined;
+    },
+  });
   const isHome = path === "/";
+
+  const mercuryItems: MercuryNavItem[] = useMemo(
+    () =>
+      nav.map((n) => ({
+        key: n.label,
+        label: n.label,
+        to: n.to ?? "/shop",
+        ...(n.cat ? { search: { cat: n.cat } } : {}),
+        active: n.to ? path === n.to : path === "/shop" && searchCat === n.cat,
+        ...(n.hot ? { badge: "Hot" } : {}),
+      })),
+    [path, searchCat],
+  );
 
   useEffect(() => {
     const on = () => setScrolled(window.scrollY > 10);
@@ -125,34 +146,7 @@ export function Header() {
             <Logo />
             <div className="flex-1 xl:hidden" />
 
-            <nav className="hidden flex-1 items-center justify-center gap-1 xl:flex">
-              {nav.map((n) => {
-                const active = n.to ? path === n.to : false;
-                const cls = cn(
-                  "relative whitespace-nowrap rounded-full px-3 py-1.5 text-sm font-medium transition hover:text-gold-deep",
-                  active && "bg-card/90 font-semibold shadow-sm",
-                );
-                const inner = (
-                  <>
-                    {n.label}
-                    {n.hot && (
-                      <span className="absolute -right-0.5 -top-1 rounded-full bg-sale px-1.5 text-[9px] font-bold text-gold-foreground">
-                        Hot
-                      </span>
-                    )}
-                  </>
-                );
-                return n.to ? (
-                  <Link key={n.label} to={n.to} className={cls}>
-                    {inner}
-                  </Link>
-                ) : (
-                  <Link key={n.label} to="/shop" search={{ cat: n.cat }} className={cls}>
-                    {inner}
-                  </Link>
-                );
-              })}
-            </nav>
+            <MercuryNavbar items={mercuryItems} />
 
             <form
               onSubmit={(e) => {

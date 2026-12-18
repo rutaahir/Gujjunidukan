@@ -16,6 +16,7 @@ import { Footer } from "@/components/shop/Footer";
 import { CartDrawer } from "@/components/shop/CartDrawer";
 import { AuthModal } from "@/components/shop/AuthModal";
 import { QuickMenu } from "@/components/shop/QuickMenu";
+import { ScrollProgressBar } from "@/components/shop/bits";
 import { useStore } from "@/lib/store";
 import { fetchCategoriesFn, fetchProductsFn, fetchVendorsFn } from "@/lib/api";
 import { img, resolveImg } from "@/lib/images";
@@ -132,6 +133,20 @@ function RootShell({ children }: { children: ReactNode }) {
     <html lang="en">
       <head>
         <HeadContent />
+        <script
+          async
+          src="https://www.googletagmanager.com/gtm.js?id=G-6EKESYVYW6"
+        />
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `
+              window.dataLayer = window.dataLayer || [];
+              function gtag(){dataLayer.push(arguments);}
+              gtag('js', new Date());
+              gtag('config', 'G-6EKESYVYW6');
+            `,
+          }}
+        />
       </head>
       <body>
         {children}
@@ -172,6 +187,13 @@ function RootComponent() {
   return (
     <QueryClientProvider client={queryClient}>
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
+      {!isDash && <ScrollProgressBar />}
+      {!isDash && (
+        <div aria-hidden="true" className="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
+          <div className="animate-aura absolute -left-32 top-20 h-96 w-96 rounded-full bg-[#e9c5a2]/20 blur-3xl" />
+          <div className="animate-aura absolute -right-32 top-[42%] h-[28rem] w-[28rem] rounded-full bg-[#d4a34e]/15 blur-3xl [animation-delay:-6s]" />
+        </div>
+      )}
       {!isDash && <Header />}
       {!isDash && <CartDrawer />}
       <AuthModal />
