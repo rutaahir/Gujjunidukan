@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   getDbProducts,
   getDbProductById,
+  getDbProductByIdAnyStatus,
   getDbVendors,
   saveOrderToDb,
   saveSellerAppToDb,
@@ -13,6 +14,7 @@ import {
   createVendorProduct,
   requestVendorPayout,
   getAdminConsoleData,
+  getAllAdminProductsInDb,
   updateSellerAppStatus,
   releaseVendorPayout,
   updateVendorCommission,
@@ -27,6 +29,9 @@ import {
   toggleCouponInDb,
   updateVendorStatusInDb,
   updateAdminOrderStatusInDb,
+  getCourierServicesInDb,
+  createCourierServiceInDb,
+  deleteCourierServiceInDb,
   updateAdminProductInDb,
   deleteAdminProductInDb,
   getAdminOrderDetailsInDb,
@@ -41,6 +46,9 @@ import {
   createCategoryInDb,
   updateCategoryInDb,
   deleteCategoryInDb,
+  sendVendorPasswordOtpInDb,
+  resetVendorPasswordWithOtpInDb,
+  updateVendorRegistrationDetailsInDb,
 } from "./marketplace.server";
 import type { CategoryId } from "./data";
 import { COUPONS } from "./pricing";
@@ -53,6 +61,10 @@ import {
   addUserAddress,
   deleteUserAddress,
 } from "./auth.server";
+import {
+  createRazorpayOrderOnServer,
+  verifyRazorpayPaymentOnServer,
+} from "./razorpay.server";
 
 export const fetchProductsFn = createServerFn({ method: "GET" }).handler(async () => {
   return await getDbProducts();
@@ -62,6 +74,12 @@ export const fetchProductByIdFn = createServerFn({ method: "GET" })
   .validator((id: string) => id)
   .handler(async ({ data: id }) => {
     return await getDbProductById(id);
+  });
+
+export const fetchAdminProductByIdFn = createServerFn({ method: "GET" })
+  .validator((id: string) => z.string().min(1).parse(id))
+  .handler(async ({ data: id }) => {
+    return await getDbProductByIdAnyStatus(id);
   });
 
 export const fetchVendorsFn = createServerFn({ method: "GET" }).handler(async () => {
@@ -101,7 +119,25 @@ const sellerAppSchema = z.object({
   storeName: z.string().trim().min(2).max(150),
   ownerName: z.string().trim().min(2).max(150),
   email: z.string().trim().email().max(255),
-  category: z.string().trim().min(2).max(100),
+  category: z.string().trim().max(100).optional(),
+  details: z
+    .object({
+      businessType: z.string().max(120).optional(),
+      phone: z.string().max(25).optional(),
+      tagline: z.string().max(1000).optional(),
+      gstin: z.string().max(30).optional(),
+      pan: z.string().max(20).optional(),
+      address: z.string().max(500).optional(),
+      city: z.string().max(100).optional(),
+      state: z.string().max(100).optional(),
+      pincode: z.string().max(12).optional(),
+      accountHolder: z.string().max(150).optional(),
+      bankName: z.string().max(150).optional(),
+      accountNumber: z.string().max(40).optional(),
+      ifsc: z.string().max(20).optional(),
+      website: z.string().max(255).optional(),
+    })
+    .optional(),
 });
 
 export const submitSellerAppFn = createServerFn({ method: "POST" })
@@ -211,20 +247,43 @@ export const updateVendorOrderStatusFn = createServerFn({ method: "POST" })
   .validator(
     (data: {
       itemId: string;
-      status: "Processing" | "Packed" | "Shipped" | "Delivered" | "Cancelled";
+      status: "Processing" | "Packed" | "Shipped" | "Out for delivery" | "Delivered" | "Cancelled";
       awbNumber?: string;
+      courierName?: string;
+      trackingNumber?: string;
+      trackingUrl?: string;
     }) =>
       z
         .object({
           itemId: z.string().min(1),
-          status: z.enum(["Processing", "Packed", "Shipped", "Delivered", "Cancelled"]),
-          awbNumber: z.string().max(100).optional(),
+          status: z.enum(["Processing", "Packed", "Shipped", "Out for delivery", "Delivered", "Cancelled"]),
+          awbNumber: z.string().max(120).optional(),
+          courierName: z.string().max(120).optional(),
+          trackingNumber: z.string().max(120).optional(),
+          trackingUrl: z.string().max(600).optional(),
         })
         .parse(data),
   )
   .handler(async ({ data }) => {
-    return await updateVendorOrderItemStatus(data.itemId, data.status, data.awbNumber);
+    return await updateVendorOrderItemStatus(data.itemId, data.status, {
+      awbNumber: data.awbNumber,
+      courierName: data.courierName,
+      trackingNumber: data.trackingNumber,
+      trackingUrl: data.trackingUrl,
+    });
   });
+
+const productVariantSchema = z.object({
+  skuCode: z.string().trim().max(100).optional(),
+  color: z.string().trim().max(50).optional(),
+  size: z.string().trim().max(50).optional(),
+  price: z.number().positive(),
+  mrp: z.number().positive(),
+  stock: z.number().int().min(0).max(100000),
+  image: z.string().trim().max(2000000).optional(),
+  images: z.array(z.string().trim().max(2000000)).max(12).optional(),
+  available: z.boolean().optional(),
+});
 
 const createProductSchema = z.object({
   vendorId: z.string().min(1).max(50),
@@ -236,8 +295,10 @@ const createProductSchema = z.object({
   stock: z.number().int().min(0).max(100000),
   brand: z.string().trim().max(100).optional(),
   image: z.string().trim().max(2000000).optional(),
+  images: z.array(z.string().trim().max(2000000)).max(16).optional(),
   colors: z.array(z.string().trim().min(1).max(50)).optional(),
   sizes: z.array(z.string().trim().min(1).max(50)).optional(),
+  variants: z.array(productVariantSchema).max(100).optional(),
   specs: z.record(z.string(), z.string()).optional(),
   tag: z.string().trim().max(50).optional(),
   status: z.enum(["Active", "Draft"]).optional(),
@@ -259,6 +320,10 @@ export const requestVendorPayoutFn = createServerFn({ method: "POST" })
 /**
  * Super Admin RPC Endpoints
  */
+export const fetchAllAdminProductsFn = createServerFn({ method: "GET" }).handler(async () => {
+  return await getAllAdminProductsInDb();
+});
+
 export const getAdminConsoleDataFn = createServerFn({ method: "GET" }).handler(async () => {
   return await getAdminConsoleData();
 });
@@ -398,21 +463,55 @@ export const updateVendorStatusFn = createServerFn({ method: "POST" })
     return await updateVendorStatusInDb(data.vendorId, data.status);
   });
 
+export const fetchCourierServicesFn = createServerFn({ method: "GET" }).handler(async () => {
+  return await getCourierServicesInDb();
+});
+
+export const createCourierServiceFn = createServerFn({ method: "POST" })
+  .validator((data: { name: string; trackingUrl: string }) =>
+    z
+      .object({
+        name: z.string().trim().min(2).max(120),
+        trackingUrl: z.string().trim().url().max(500),
+      })
+      .parse(data),
+  )
+  .handler(async ({ data }) => {
+    return await createCourierServiceInDb(data.name, data.trackingUrl);
+  });
+
+export const deleteCourierServiceFn = createServerFn({ method: "POST" })
+  .validator((id: string) => z.string().min(1).parse(id))
+  .handler(async ({ data: id }) => {
+    return await deleteCourierServiceInDb(id);
+  });
+
 export const updateAdminOrderStatusFn = createServerFn({ method: "POST" })
   .validator(
     (data: {
       orderId: string;
       status: "Processing" | "Shipped" | "Out for delivery" | "Delivered" | "Cancelled";
+      courierName?: string;
+      trackingNumber?: string;
+      trackingUrl?: string;
     }) =>
       z
         .object({
           orderId: z.string().min(1),
           status: z.enum(["Processing", "Shipped", "Out for delivery", "Delivered", "Cancelled"]),
+          courierName: z.string().max(120).optional(),
+          trackingNumber: z.string().max(120).optional(),
+          trackingUrl: z.string().max(600).optional(),
         })
         .parse(data),
   )
   .handler(async ({ data }) => {
-    return await updateAdminOrderStatusInDb(data.orderId, data.status);
+    const { orderId, status, courierName, trackingNumber, trackingUrl } = data;
+    return await updateAdminOrderStatusInDb(orderId, status, {
+      courierName,
+      trackingNumber,
+      trackingUrl,
+    });
   });
 
 export const updateAdminProductFn = createServerFn({ method: "POST" })
@@ -424,6 +523,23 @@ export const updateAdminProductFn = createServerFn({ method: "POST" })
       mrp: number;
       stock: number;
       status: "Active" | "Draft" | "Archived";
+      description?: string;
+      category?: string;
+      image?: string;
+      images?: string[];
+      tag?: string;
+      specs?: Record<string, string>;
+      variants?: {
+        skuCode?: string;
+        color?: string;
+        size?: string;
+        price: number;
+        mrp?: number;
+        stock: number;
+        image?: string;
+        images?: string[];
+        available?: boolean;
+      }[];
     }) =>
       z
         .object({
@@ -433,6 +549,28 @@ export const updateAdminProductFn = createServerFn({ method: "POST" })
           mrp: z.number().positive(),
           stock: z.number().int().min(0).max(100000),
           status: z.enum(["Active", "Draft", "Archived"]),
+          description: z.string().max(4000).optional(),
+          category: z.string().min(1).max(64).optional(),
+          image: z.string().max(2_000_000).optional(),
+          images: z.array(z.string().max(2_000_000)).max(30).optional(),
+          tag: z.string().max(80).optional(),
+          specs: z.record(z.string(), z.string()).optional(),
+          variants: z
+            .array(
+              z.object({
+                skuCode: z.string().max(120).optional(),
+                color: z.string().max(80).optional(),
+                size: z.string().max(80).optional(),
+                price: z.number().positive(),
+                mrp: z.number().positive().optional(),
+                stock: z.number().int().min(0).max(100000),
+                image: z.string().max(2_000_000).optional(),
+                images: z.array(z.string().max(2_000_000)).max(12).optional(),
+                available: z.boolean().optional(),
+              }),
+            )
+            .max(30)
+            .optional(),
         })
         .parse(data),
   )
@@ -545,7 +683,7 @@ export const createCategoryFn = createServerFn({ method: "POST" })
       z
         .object({
           name: z.string().trim().min(2).max(100),
-          image: z.string().trim().max(500).optional(),
+          image: z.string().trim().max(400000).optional(),
           commissionRate: z.number().min(0).max(50).optional(),
           displayOrder: z.number().int().min(0).max(999).optional(),
         })
@@ -568,7 +706,7 @@ export const updateCategoryFn = createServerFn({ method: "POST" })
         .object({
           id: z.string().min(1),
           name: z.string().trim().min(2).max(100),
-          image: z.string().trim().max(500).optional(),
+          image: z.string().trim().max(400000).optional(),
           commissionRate: z.number().min(0).max(50).optional(),
           displayOrder: z.number().int().min(0).max(999).optional(),
         })
@@ -583,4 +721,124 @@ export const deleteCategoryFn = createServerFn({ method: "POST" })
   .validator((id: string) => z.string().min(1).parse(id))
   .handler(async ({ data: id }) => {
     return await deleteCategoryInDb(id);
+  });
+
+/**
+ * Razorpay Test / Live Order Creation & Signature Verification RPCs
+ */
+export const createRazorpayOrderFn = createServerFn({ method: "POST" })
+  .validator(
+    (data: {
+      amountInRupees: number;
+      receiptId: string;
+      customerName?: string;
+      customerEmail?: string;
+    }) =>
+      z
+        .object({
+          amountInRupees: z.number().positive(),
+          receiptId: z.string().min(1).max(64),
+          customerName: z.string().max(150).optional(),
+          customerEmail: z.string().max(255).optional(),
+        })
+        .parse(data),
+  )
+  .handler(async ({ data }) => {
+    return await createRazorpayOrderOnServer(data);
+  });
+
+export const verifyRazorpayPaymentFn = createServerFn({ method: "POST" })
+  .validator(
+    (data: {
+      mode: "live_api" | "simulator";
+      razorpayOrderId: string;
+      razorpayPaymentId: string;
+      razorpaySignature: string;
+    }) =>
+      z
+        .object({
+          mode: z.enum(["live_api", "simulator"]),
+          razorpayOrderId: z.string().min(1),
+          razorpayPaymentId: z.string().min(1),
+          razorpaySignature: z.string(),
+        })
+        .parse(data),
+  )
+  .handler(async ({ data }) => {
+    return verifyRazorpayPaymentOnServer(data);
+  });
+
+export const sendVendorPasswordOtpFn = createServerFn({ method: "POST" })
+  .validator((data: { vendorId: string; emailHint?: string }) =>
+    z
+      .object({
+        vendorId: z.string().min(1),
+        emailHint: z.string().optional(),
+      })
+      .parse(data),
+  )
+  .handler(async ({ data }) => {
+    return await sendVendorPasswordOtpInDb(data.vendorId, data.emailHint);
+  });
+
+export const resetVendorPasswordWithOtpFn = createServerFn({ method: "POST" })
+  .validator((data: { vendorId: string; otp: string; newPassword: string }) =>
+    z
+      .object({
+        vendorId: z.string().min(1),
+        otp: z.string().trim().min(4).max(10),
+        newPassword: z.string().min(6).max(128),
+      })
+      .parse(data),
+  )
+  .handler(async ({ data }) => {
+    return await resetVendorPasswordWithOtpInDb(data.vendorId, data.otp, data.newPassword);
+  });
+
+export const updateVendorRegistrationDetailsFn = createServerFn({ method: "POST" })
+  .validator(
+    (data: {
+      vendorId: string;
+      storeName: string;
+      ownerName?: string;
+      email?: string;
+      phone?: string;
+      city?: string;
+      address?: string;
+      state?: string;
+      pincode?: string;
+      website?: string;
+      businessType?: string;
+      gstin?: string;
+      pan?: string;
+      accountHolder?: string;
+      bankName?: string;
+      accountNumber?: string;
+      ifsc?: string;
+    }) =>
+      z
+        .object({
+          vendorId: z.string().min(1),
+          storeName: z.string().trim().min(2).max(150),
+          ownerName: z.string().max(150).optional(),
+          email: z.string().max(255).optional(),
+          phone: z.string().max(40).optional(),
+          city: z.string().max(100).optional(),
+          address: z.string().max(500).optional(),
+          state: z.string().max(100).optional(),
+          pincode: z.string().max(20).optional(),
+          website: z.string().max(255).optional(),
+          businessType: z.string().max(100).optional(),
+          gstin: z.string().max(40).optional(),
+          pan: z.string().max(40).optional(),
+          accountHolder: z.string().max(150).optional(),
+          bankName: z.string().max(150).optional(),
+          accountNumber: z.string().max(60).optional(),
+          ifsc: z.string().max(30).optional(),
+        })
+        .parse(data),
+  )
+  .handler(async ({ data }) => {
+    const { vendorId, ...rest } = data;
+    return await updateVendorRegistrationDetailsInDb(vendorId, rest);
   });

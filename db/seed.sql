@@ -1,4 +1,4 @@
-USE `nexora_marketplace`;
+USE `GujjuniDukan`;
 
 -- Seed Categories
 INSERT INTO `categories` (`id`, `name`, `slug`, `image`, `commission_rate`, `display_order`) VALUES

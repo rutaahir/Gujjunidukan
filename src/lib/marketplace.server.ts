@@ -1,6 +1,7 @@
 import { query } from "./db.server";
-import type { Product, Vendor, CategoryId } from "./data";
+import type { Product, ProductVariant, Vendor, CategoryId } from "./data";
 import { img, resolveImg } from "./images";
+import bcrypt from "bcryptjs";
 import type { RowDataPacket, ResultSetHeader } from "mysql2/promise";
 
 interface DbProductRow extends RowDataPacket {
@@ -43,6 +44,25 @@ interface DbVendorRow extends RowDataPacket {
   status: "pending" | "approved" | "suspended";
 }
 
+let mediaColumnsEnsured = false;
+async function ensureMediaColumns(): Promise<void> {
+  if (mediaColumnsEnsured) return;
+  try {
+    await query<ResultSetHeader>(`ALTER TABLE categories MODIFY COLUMN image MEDIUMTEXT`);
+    await query<ResultSetHeader>(`ALTER TABLE product_skus MODIFY COLUMN image MEDIUMTEXT`);
+    await query<ResultSetHeader>(`ALTER TABLE product_images MODIFY COLUMN url MEDIUMTEXT NOT NULL`);
+    mediaColumnsEnsured = true;
+  } catch {
+    // ignore if user lacks ALTER privilege
+  }
+}
+
+function isValidMediaUrl(url: string): boolean {
+  if (!url) return false;
+  if (url.startsWith("data:") && url.length <= 510) return false;
+  return true;
+}
+
 /**
  * Fetch products from MySQL with variant SKU aggregation
  */
@@ -69,12 +89,13 @@ export async function getDbProducts(): Promise<Product[]> {
         s.price,
         s.mrp,
         s.stock_quantity,
-        s.image
+        s.image,
+        s.status AS sku_status
       FROM products p
-      INNER JOIN vendors v ON p.vendor_id = v.id
+      LEFT JOIN vendors v ON p.vendor_id = v.id
       LEFT JOIN product_skus s ON p.id = s.product_id
       WHERE p.status = 'Active'
-      ORDER BY p.id, s.price ASC
+      ORDER BY p.created_at DESC, s.price ASC
     `);
 
     if (!rows || rows.length === 0) {
@@ -82,6 +103,7 @@ export async function getDbProducts(): Promise<Product[]> {
     }
 
     const map = new Map<string, Product>();
+    const skuEntryMap = new Map<string, ProductVariant>();
 
     for (const r of rows) {
       const pid = r["id"];
@@ -89,8 +111,7 @@ export async function getDbProducts(): Promise<Product[]> {
 
       if (!product) {
         const primaryImage = resolveImg(
-          r["image"] ||
-            `https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=600&auto=format&fit=crop&q=80`,
+          r["image"] || img.watch,
         );
 
         let parsedSpecs: Record<string, string> = {
@@ -120,14 +141,19 @@ export async function getDbProducts(): Promise<Product[]> {
           description: r["description"] || "",
           stock: Number(r["stock_quantity"]) || 0,
           colors: [],
+          variants: [],
           specs: parsedSpecs,
           ...(r["tag"] ? { tag: r["tag"] } : {}),
         };
         map.set(pid, product);
       }
 
-      if (r["color"] && !product.colors.includes(r["color"])) {
-        product.colors.push(r["color"]);
+      if (r["color"]) {
+        const cleanColor = String(r["color"]).trim();
+        const exists = product.colors.some((c) => c.toLowerCase() === cleanColor.toLowerCase());
+        if (cleanColor && !exists) {
+          product.colors.push(cleanColor);
+        }
       }
       if (r["size"]) {
         if (!product.sizes) {
@@ -137,8 +163,56 @@ export async function getDbProducts(): Promise<Product[]> {
           product.sizes.push(r["size"]);
         }
       }
+      if (r["sku_id"]) {
+        const skuStatus = String(r["sku_status"] || "Active");
+        const skuStock = Number(r["stock_quantity"]) || 0;
+        const variantEntry: ProductVariant = {
+          skuCode: String(r["sku_code"] || r["sku_id"]),
+          ...(r["color"] ? { color: String(r["color"]) } : {}),
+          ...(r["size"] ? { size: String(r["size"]) } : {}),
+          price: Number(r["price"]) || product.price,
+          mrp: Number(r["mrp"]) || Number(r["price"]) || product.mrp,
+          stock: skuStock,
+          ...(r["image"] ? { image: resolveImg(String(r["image"])) } : {}),
+          available: skuStatus === "Active" && skuStock > 0,
+        };
+        if (!product.variants) product.variants = [];
+        product.variants.push(variantEntry);
+        skuEntryMap.set(String(r["sku_id"]), variantEntry);
+      }
       if (Number(r["stock_quantity"]) > product.stock) {
         product.stock = Number(r["stock_quantity"]);
+      }
+    }
+
+    // Attach product-level and per-SKU gallery images from product_images
+    if (map.size > 0) {
+      try {
+        const imgRows = await query<RowDataPacket[]>(`
+          SELECT product_id, sku_id, url, display_order
+          FROM product_images
+          ORDER BY display_order ASC, id ASC
+        `);
+        for (const ir of imgRows) {
+          const prod = map.get(String(ir["product_id"]));
+          if (!prod || !ir["url"]) continue;
+          const rawUrl = String(ir["url"]);
+          if (!isValidMediaUrl(rawUrl)) continue;
+          const url = resolveImg(rawUrl);
+          const skuId = ir["sku_id"] ? String(ir["sku_id"]) : null;
+          if (!prod.images) prod.images = [];
+          if (!prod.images.includes(url)) prod.images.push(url);
+          if (skuId) {
+            const matchedVariant = skuEntryMap.get(skuId);
+            if (matchedVariant) {
+              if (!matchedVariant.images) matchedVariant.images = [];
+              if (!matchedVariant.images.includes(url)) matchedVariant.images.push(url);
+              if (!matchedVariant.image) matchedVariant.image = url;
+            }
+          }
+        }
+      } catch {
+        // ignore if gallery table read fails
       }
     }
 
@@ -158,6 +232,142 @@ export async function getDbProducts(): Promise<Product[]> {
 export async function getDbProductById(id: string): Promise<Product | null> {
   const all = await getDbProducts();
   return all.find((p) => p.id === id) || null;
+}
+
+/**
+ * Fetch a single product by ID regardless of status (Draft / Active / Archived)
+ * including ALL uploaded gallery images, ALL SKU variants, and ALL specs.
+ * Used by Admin Product QA Inspection and Seller Edit Product.
+ */
+export async function getDbProductByIdAnyStatus(id: string): Promise<Product | null> {
+  try {
+    const rows = await query<DbProductRow[]>(
+      `SELECT 
+        p.id,
+        p.vendor_id,
+        COALESCE(v.name, p.vendor_id) AS vendor_name,
+        COALESCE(v.slug, p.vendor_id) AS vendor_slug,
+        p.category_id,
+        p.name,
+        p.brand,
+        p.description,
+        p.specs,
+        p.tag,
+        p.rating,
+        p.reviews_count,
+        s.id AS sku_id,
+        s.sku_code,
+        s.color,
+        s.size,
+        s.price,
+        s.mrp,
+        s.stock_quantity,
+        s.image,
+        s.status AS sku_status
+      FROM products p
+      LEFT JOIN vendors v ON p.vendor_id = v.id
+      LEFT JOIN product_skus s ON p.id = s.product_id
+      WHERE p.id = ?
+      ORDER BY s.price ASC`,
+      [id],
+    );
+    if (!rows || rows.length === 0) return null;
+
+    const first = rows[0]!;
+    let parsedSpecs: Record<string, string> = {};
+    if (first["specs"]) {
+      try {
+        const raw = typeof first["specs"] === "string" ? JSON.parse(first["specs"]) : first["specs"];
+        if (raw && typeof raw === "object") parsedSpecs = raw as Record<string, string>;
+      } catch {
+        parsedSpecs = {};
+      }
+    }
+
+    // Fetch ALL gallery images from product_images (ordered by display_order)
+    const imgRows = await query<RowDataPacket[]>(
+      `SELECT sku_id, url FROM product_images WHERE product_id = ? ORDER BY display_order ASC, id ASC`,
+      [id],
+    ).catch(() => [] as RowDataPacket[]);
+
+    const imgsBySku = new Map<string, string[]>();
+    const allGallery: string[] = [];
+    for (const ir of imgRows) {
+      const url = ir["url"] ? resolveImg(String(ir["url"])) : "";
+      if (!url) continue;
+      if (!allGallery.includes(url)) allGallery.push(url);
+      if (ir["sku_id"] != null) {
+        const skKey = String(ir["sku_id"]);
+        const arr = imgsBySku.get(skKey) ?? [];
+        if (!arr.includes(url)) arr.push(url);
+        imgsBySku.set(skKey, arr);
+      }
+    }
+
+    const variants: ProductVariant[] = [];
+    const colors: string[] = [];
+    const sizes: string[] = [];
+    let minPrice = Infinity;
+    let maxMrp = 0;
+    let totalStock = 0;
+
+    for (const r of rows) {
+      if (r["sku_id"] == null) continue;
+      const vp = Number(r["price"]) || 0;
+      const vm = Number(r["mrp"]) || vp;
+      const vs = Number(r["stock_quantity"]) || 0;
+      if (vp > 0 && vp < minPrice) minPrice = vp;
+      if (vm > maxMrp) maxMrp = vm;
+      totalStock += vs;
+      const col = r["color"] ? String(r["color"]) : "";
+      const sz = r["size"] ? String(r["size"]) : "";
+      if (col && !colors.includes(col)) colors.push(col);
+      if (sz && !sizes.includes(sz)) sizes.push(sz);
+
+      const skuImg = r["image"] ? resolveImg(String(r["image"])) : "";
+      if (skuImg && !allGallery.includes(skuImg)) allGallery.push(skuImg);
+      const skuImgs = imgsBySku.get(String(r["sku_id"])) ?? (skuImg ? [skuImg] : []);
+
+      variants.push({
+        skuCode: String(r["sku_code"] || ""),
+        ...(col ? { color: col } : {}),
+        ...(sz ? { size: sz } : {}),
+        price: vp,
+        mrp: vm,
+        stock: vs,
+        ...(skuImg ? { image: skuImg } : {}),
+        ...(skuImgs.length > 0 ? { images: skuImgs } : {}),
+        available:
+          String(r["sku_status"] || "Active") !== "Discontinued" &&
+          String(r["sku_status"] || "Active") !== "Disabled",
+      });
+    }
+
+    const cover = allGallery[0] || img.watch;
+    return {
+      id: first["id"],
+      name: first["name"],
+      brand: first["brand"] || "",
+      vendorId: first["vendor_id"],
+      category: first["category_id"] as CategoryId,
+      price: minPrice === Infinity ? 0 : minPrice,
+      mrp: maxMrp || (minPrice === Infinity ? 0 : minPrice),
+      image: cover,
+      images: allGallery.length > 0 ? allGallery : [cover],
+      rating: Number(first["rating"]) || 5,
+      reviews: Number(first["reviews_count"]) || 0,
+      description: first["description"] || "",
+      stock: totalStock,
+      colors,
+      ...(sizes.length > 0 ? { sizes } : {}),
+      variants,
+      specs: parsedSpecs,
+      ...(first["tag"] ? { tag: first["tag"] } : {}),
+    };
+  } catch (err) {
+    console.error("[MySQL] getDbProductByIdAnyStatus error:", err);
+    return null;
+  }
 }
 
 /**
@@ -214,25 +424,72 @@ export async function getDbVendors(): Promise<Vendor[]> {
   }
 }
 
+export interface SellerApplicationDetails {
+  businessType?: string | undefined;
+  phone?: string | undefined;
+  tagline?: string | undefined;
+  gstin?: string | undefined;
+  pan?: string | undefined;
+  address?: string | undefined;
+  city?: string | undefined;
+  state?: string | undefined;
+  pincode?: string | undefined;
+  accountHolder?: string | undefined;
+  bankName?: string | undefined;
+  accountNumber?: string | undefined;
+  ifsc?: string | undefined;
+  website?: string | undefined;
+}
+
+async function ensureSellerAppDetailsColumn(): Promise<void> {
+  try {
+    await query<ResultSetHeader>(
+      `ALTER TABLE seller_applications ADD COLUMN details_json TEXT NULL`,
+    );
+  } catch {
+    // Column already exists or table missing
+  }
+}
+
 /**
- * Save a seller application into MySQL
+ * Save a complete seller onboarding application into MySQL
  */
 export async function saveSellerAppToDb(app: {
   storeName: string;
   ownerName: string;
   email: string;
-  category: string;
+  category?: string | undefined;
+  details?: SellerApplicationDetails | undefined;
 }): Promise<boolean> {
   try {
+    await ensureSellerAppDetailsColumn();
+    const fallbackCategory = app.category?.trim() || app.details?.businessType?.trim() || "General";
     await query<ResultSetHeader>(
-      `INSERT INTO seller_applications (store_name, owner_name, email, primary_category)
-       VALUES (?, ?, ?, ?)`,
-      [app.storeName, app.ownerName, app.email, app.category],
+      `INSERT INTO seller_applications (store_name, owner_name, email, primary_category, details_json)
+       VALUES (?, ?, ?, ?, ?)`,
+      [
+        app.storeName.trim(),
+        app.ownerName.trim(),
+        app.email.trim().toLowerCase(),
+        fallbackCategory,
+        app.details ? JSON.stringify(app.details) : null,
+      ],
     );
     return true;
   } catch (error) {
-    console.warn("[MySQL] saveSellerAppToDb failed:", (error as Error).message);
-    return false;
+    // Fallback if details_json column isn't supported
+    try {
+      const fallbackCategory = app.category?.trim() || app.details?.businessType?.trim() || "General";
+      await query<ResultSetHeader>(
+        `INSERT INTO seller_applications (store_name, owner_name, email, primary_category)
+         VALUES (?, ?, ?, ?)`,
+        [app.storeName.trim(), app.ownerName.trim(), app.email.trim().toLowerCase(), fallbackCategory],
+      );
+      return true;
+    } catch (innerError) {
+      console.warn("[MySQL] saveSellerAppToDb failed:", (innerError as Error).message);
+      return false;
+    }
   }
 }
 
@@ -384,6 +641,8 @@ export interface VendorOrderItem {
   commission: number;
   payable: number;
   awbNumber: string | null;
+  courierName?: string | null;
+  trackingUrl?: string | null;
   status: string;
   date: string;
 }
@@ -419,7 +678,27 @@ export interface VendorPayoutRecord {
   amount: number;
   status: "Requested" | "Processing" | "Paid" | "Rejected";
   date: string;
+  paidAt?: string | null;
   referenceId: string | null;
+}
+
+export interface VendorBankAndContactDetails {
+  storeName: string;
+  ownerName?: string | undefined;
+  email?: string | undefined;
+  phone?: string | undefined;
+  city?: string | undefined;
+  address?: string | undefined;
+  state?: string | undefined;
+  pincode?: string | undefined;
+  website?: string | undefined;
+  businessType?: string | undefined;
+  gstin?: string | undefined;
+  pan?: string | undefined;
+  accountHolder?: string | undefined;
+  bankName?: string | undefined;
+  accountNumber?: string | undefined;
+  ifsc?: string | undefined;
 }
 
 /**
@@ -431,6 +710,7 @@ export async function getVendorDashboardData(vendorId: string): Promise<{
   products: VendorProductRecord[];
   payouts: VendorPayoutRecord[];
   profile: VendorProfileInfo | null;
+  bankDetails?: VendorBankAndContactDetails | null;
   monthlyAnalytics: VendorMonthlyMetric[];
 }> {
   try {
@@ -470,6 +750,7 @@ export async function getVendorDashboardData(vendorId: string): Promise<{
     }));
 
     // 2. Fetch vendor order items
+    await ensureCourierAndTrackingTables();
     const orderRows = await query<RowDataPacket[]>(
       `SELECT 
         oi.id,
@@ -484,6 +765,9 @@ export async function getVendorDashboardData(vendorId: string): Promise<{
         oi.commission_amount AS commission,
         oi.vendor_payable AS payable,
         oi.awb_number,
+        o.courier_name,
+        o.tracking_number,
+        o.tracking_url,
         oi.fulfillment_status AS status,
         DATE_FORMAT(o.created_at, '%Y-%m-%d') AS order_date
        FROM order_items oi
@@ -497,6 +781,11 @@ export async function getVendorDashboardData(vendorId: string): Promise<{
     const orders: VendorOrderItem[] = orderRows.map((r) => {
       const addr = String(r["delivery_address"] || "");
       const city = addr.includes(",") ? addr.split(",").pop()!.trim() : addr || "India";
+      const awb = r["awb_number"]
+        ? String(r["awb_number"])
+        : r["tracking_number"]
+          ? String(r["tracking_number"])
+          : null;
       return {
         id: String(r["id"]),
         orderId: r["order_id"],
@@ -509,20 +798,23 @@ export async function getVendorDashboardData(vendorId: string): Promise<{
         amount: Number(r["amount"]),
         commission: Number(r["commission"]),
         payable: Number(r["payable"]),
-        awbNumber: r["awb_number"] ? String(r["awb_number"]) : null,
+        awbNumber: awb,
+        courierName: r["courier_name"] ? String(r["courier_name"]) : null,
+        trackingUrl: r["tracking_url"] ? String(r["tracking_url"]) : null,
         status: r["status"],
         date: r["order_date"],
       };
     });
 
-    // 3. Fetch payouts
+    // 3. Fetch payouts (with paid_at timestamp)
     const payoutRows = await query<RowDataPacket[]>(
       `SELECT 
         id,
         amount,
         status,
         reference_id,
-        DATE_FORMAT(created_at, '%Y-%m-%d') AS payout_date
+        DATE_FORMAT(created_at, '%Y-%m-%d') AS payout_date,
+        DATE_FORMAT(paid_at, '%Y-%m-%d %H:%i') AS paid_at
        FROM vendor_payouts
        WHERE vendor_id = ?
        ORDER BY created_at DESC`,
@@ -534,6 +826,7 @@ export async function getVendorDashboardData(vendorId: string): Promise<{
       amount: Number(r["amount"]),
       status: r["status"],
       date: r["payout_date"],
+      paidAt: r["paid_at"] ? String(r["paid_at"]) : null,
       referenceId: r["reference_id"] || null,
     }));
 
@@ -568,23 +861,64 @@ export async function getVendorDashboardData(vendorId: string): Promise<{
       totalPaidOut,
     };
 
-    // 4. Fetch vendor profile
+    // 4. Fetch vendor profile & registered bank/contact details
     const vendorRows = await query<RowDataPacket[]>(
-      `SELECT name, tagline, story, city, commission_rate FROM vendors WHERE id = ? LIMIT 1`,
+      `SELECT v.name, v.tagline, v.story, v.city, v.commission_rate, u.email, u.phone, u.full_name
+       FROM vendors v
+       LEFT JOIN users u ON v.user_id = u.id
+       WHERE v.id = ? LIMIT 1`,
       [vendorId],
     );
-    const profile: VendorProfileInfo | null = vendorRows[0]
+    const vr = vendorRows[0];
+    const profile: VendorProfileInfo | null = vr
       ? {
-          name: String(vendorRows[0]["name"] || vendorId),
-          tagline: String(vendorRows[0]["tagline"] || ""),
-          story: String(vendorRows[0]["story"] || ""),
-          city: String(vendorRows[0]["city"] || "Ahmedabad"),
+          name: String(vr["name"] || vendorId),
+          tagline: String(vr["tagline"] || ""),
+          story: String(vr["story"] || ""),
+          city: String(vr["city"] || "Ahmedabad"),
           commissionRate:
-            vendorRows[0]["commission_rate"] != null
-              ? Number(vendorRows[0]["commission_rate"])
-              : 10,
+            vr["commission_rate"] != null ? Number(vr["commission_rate"]) : 10,
         }
       : null;
+
+    let bankDetails: VendorBankAndContactDetails | null = null;
+    if (vr) {
+      await ensureSellerAppDetailsColumn();
+      const saRows = await query<RowDataPacket[]>(
+        `SELECT store_name, owner_name, email, details_json
+         FROM seller_applications
+         WHERE LOWER(store_name) = LOWER(?) OR ( ? IS NOT NULL AND LOWER(email) = LOWER(?) )
+         ORDER BY submitted_at DESC
+         LIMIT 1`,
+        [String(vr["name"] || ""), vr["email"] || null, vr["email"] || null],
+      ).catch(() => [] as RowDataPacket[]);
+      let d: SellerApplicationDetails = {};
+      if (saRows[0]?.["details_json"]) {
+        try {
+          d = JSON.parse(String(saRows[0]["details_json"])) as SellerApplicationDetails;
+        } catch {
+          d = {};
+        }
+      }
+      bankDetails = {
+        storeName: String(vr["name"] || vendorId),
+        ownerName: String(saRows[0]?.["owner_name"] || vr["full_name"] || ""),
+        email: String(saRows[0]?.["email"] || vr["email"] || ""),
+        phone: String(d.phone || vr["phone"] || ""),
+        city: String(d.city || vr["city"] || "Ahmedabad"),
+        address: d.address,
+        state: d.state,
+        pincode: d.pincode,
+        website: d.website,
+        businessType: d.businessType,
+        gstin: d.gstin,
+        pan: d.pan,
+        accountHolder: d.accountHolder,
+        bankName: d.bankName,
+        accountNumber: d.accountNumber,
+        ifsc: d.ifsc,
+      };
+    }
 
     // 5. Fetch monthly analytics for this vendor
     const revRows = await query<RowDataPacket[]>(
@@ -606,7 +940,7 @@ export async function getVendorDashboardData(vendorId: string): Promise<{
       orders: Number(r["orders"]),
     }));
 
-    return { stats, orders, products, payouts, profile, monthlyAnalytics };
+    return { stats, orders, products, payouts, profile, bankDetails, monthlyAnalytics };
   } catch (error) {
     console.error("[MySQL] getVendorDashboardData error:", error);
     return {
@@ -667,25 +1001,128 @@ export async function updateVendorProductStatus(
 }
 
 /**
- * Update fulfillment status for an order item in MySQL
+ * Update fulfillment status & courier tracking for an order item in MySQL,
+ * sync the parent order status/tracking for live customer profile updates, and email the customer.
  */
 export async function updateVendorOrderItemStatus(
   itemId: string,
-  status: "Processing" | "Packed" | "Shipped" | "Delivered" | "Cancelled",
-  awbNumber?: string | undefined,
-): Promise<boolean> {
+  status: "Processing" | "Packed" | "Shipped" | "Out for delivery" | "Delivered" | "Cancelled",
+  tracking?: {
+    awbNumber?: string | undefined;
+    courierName?: string | undefined;
+    trackingNumber?: string | undefined;
+    trackingUrl?: string | undefined;
+  },
+): Promise<{
+  success: boolean;
+  emailSent?: boolean;
+  emailNote?: string;
+  customerEmail?: string;
+}> {
   try {
+    await ensureCourierAndTrackingTables();
+    const trackingNo = (tracking?.trackingNumber ?? tracking?.awbNumber ?? "").trim() || null;
+
     await query<ResultSetHeader>(
       `UPDATE order_items
        SET fulfillment_status = ?,
            awb_number = COALESCE(?, awb_number)
        WHERE id = ?`,
-      [status, awbNumber?.trim() || null, itemId],
+      [status, trackingNo, itemId],
     );
-    return true;
+
+    const itemRows = await query<RowDataPacket[]>(
+      `SELECT order_id FROM order_items WHERE id = ? LIMIT 1`,
+      [itemId],
+    );
+    const orderId = itemRows[0]?.["order_id"] ? String(itemRows[0]["order_id"]) : "";
+
+    if (!orderId) {
+      return { success: true, emailSent: false, emailNote: "Order item updated." };
+    }
+
+    const masterStatus: "Processing" | "Shipped" | "Out for delivery" | "Delivered" | "Cancelled" =
+      status === "Packed" ? "Processing" : status;
+
+    const sets = ["status = ?"];
+    const vals: (string | null)[] = [masterStatus];
+    if (tracking?.courierName !== undefined) {
+      sets.push("courier_name = ?");
+      vals.push(tracking.courierName.trim() || null);
+    }
+    if (trackingNo !== null) {
+      sets.push("tracking_number = ?");
+      vals.push(trackingNo);
+    }
+    if (tracking?.trackingUrl !== undefined) {
+      sets.push("tracking_url = ?");
+      vals.push(tracking.trackingUrl.trim() || null);
+    }
+    vals.push(orderId);
+
+    await query<ResultSetHeader>(
+      `UPDATE orders SET ${sets.join(", ")} WHERE id = ?`,
+      vals,
+    );
+
+    const custRows = await query<RowDataPacket[]>(
+      `SELECT u.email, u.full_name, o.courier_name, o.tracking_number, o.tracking_url
+       FROM orders o
+       LEFT JOIN users u ON o.user_id = u.id
+       WHERE o.id = ?
+       LIMIT 1`,
+      [orderId],
+    );
+    const cust = custRows[0];
+    const customerEmail = cust?.["email"] ? String(cust["email"]).trim() : "";
+    const customerName = cust?.["full_name"] ? String(cust["full_name"]) : "Customer";
+    const cName = cust?.["courier_name"] ? String(cust["courier_name"]) : tracking?.courierName || "";
+    const tNum = cust?.["tracking_number"]
+      ? String(cust["tracking_number"])
+      : trackingNo || orderId;
+    const tUrl = cust?.["tracking_url"] ? String(cust["tracking_url"]) : tracking?.trackingUrl || "";
+
+    if (customerEmail) {
+      const mail = await sendTransactionalEmail({
+        to: customerEmail,
+        subject: `Order ${orderId} is now ${status} — Gujju ni Dukan`,
+        html: `
+          <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;border:1px solid #e7dfd1;border-radius:16px;">
+            <h2 style="color:#171e35;margin-top:0;">Order Update: ${status}</h2>
+            <p style="color:#444;">Hi ${customerName}, your order <strong>${orderId}</strong> has been updated to <strong>${status}</strong>.</p>
+            ${
+              cName || tUrl
+                ? `<div style="background:#faf6ef;border:1px solid #d4a34e;border-radius:12px;padding:16px;margin:20px 0;">
+                    ${cName ? `<p style="margin:0 0 6px;"><strong>Courier Partner:</strong> ${cName}</p>` : ""}
+                    ${tNum ? `<p style="margin:0 0 12px;"><strong>Tracking / Order No:</strong> <code>${tNum}</code></p>` : ""}
+                    ${
+                      tUrl
+                        ? `<a href="${tUrl}" style="display:inline-block;background:#171e35;color:#faf6ef;text-decoration:none;padding:10px 20px;border-radius:999px;font-weight:bold;font-size:13px;">Track Your Shipment →</a>`
+                        : ""
+                    }
+                  </div>`
+                : ""
+            }
+            <p style="color:#666;font-size:12px;">You can also view live order updates anytime in your Gujju ni Dukan Account → My Orders.</p>
+          </div>
+        `,
+      });
+      return {
+        success: true,
+        emailSent: mail.sent,
+        emailNote: mail.note,
+        customerEmail,
+      };
+    }
+
+    return {
+      success: true,
+      emailSent: false,
+      emailNote: "Order updated (no customer email linked to this order).",
+    };
   } catch (error) {
     console.error("[MySQL] updateVendorOrderItemStatus error:", error);
-    return false;
+    return { success: false };
   }
 }
 
@@ -702,21 +1139,38 @@ export async function createVendorProduct(data: {
   stock: number;
   brand?: string | undefined;
   image?: string | undefined;
+  images?: string[] | undefined;
   colors?: string[] | undefined;
   sizes?: string[] | undefined;
+  variants?:
+    | {
+        skuCode?: string | undefined;
+        color?: string | undefined;
+        size?: string | undefined;
+        price: number;
+        mrp: number;
+        stock: number;
+        image?: string | undefined;
+        images?: string[] | undefined;
+        available?: boolean | undefined;
+      }[]
+    | undefined;
   specs?: Record<string, string> | undefined;
   tag?: string | undefined;
   status?: "Active" | "Draft" | undefined;
 }): Promise<{ success: boolean; productId?: string; error?: string }> {
   try {
+    await ensureMediaColumns();
     const slug = data.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
     const productId = `${slug || "prod"}-${Math.floor(1000 + Math.random() * 9000)}`;
     const brand = data.brand || "Nexora Exclusive";
-    const rawImage = data.image || "https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=600";
-    const image =
-      rawImage.length > 500
-        ? "https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=600"
-        : rawImage;
+    const fallbackImg = "https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=600";
+    const sanitizeImg = (val?: string | undefined) => {
+      const s = val?.trim() || "";
+      if (!s) return fallbackImg;
+      return s.length <= 350_000 ? s : fallbackImg;
+    };
+    const image = sanitizeImg(data.image);
     const status = data.status || "Active";
     const specsJson = data.specs && Object.keys(data.specs).length > 0 ? JSON.stringify(data.specs) : null;
 
@@ -738,37 +1192,142 @@ export async function createVendorProduct(data: {
       ],
     );
 
-    // 2. Insert SKU matrix (color × size, or single default SKU)
-    const colors = data.colors && data.colors.length > 0 ? data.colors : [null];
-    const sizes = data.sizes && data.sizes.length > 0 ? data.sizes : [null];
-    let idx = 0;
-    for (const color of colors) {
-      for (const size of sizes) {
-        const skuCode = `SKU-${productId.toUpperCase()}-${idx}`;
-        await query<ResultSetHeader>(
-          `INSERT INTO product_skus (id, product_id, sku_code, color, size, price, mrp, stock_quantity, image, status)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active')`,
-          [
-            `sku_${productId}_${idx}`,
-            productId,
-            skuCode,
+    // 2. Insert SKU matrix (explicit per-variant rows when provided, or color × size fallback)
+    const skuRows: {
+      skuCode: string;
+      color: string | null;
+      size: string | null;
+      price: number;
+      mrp: number;
+      stock: number;
+      image: string;
+      images: string[];
+      skuStatus: "Active" | "OutOfStock" | "Discontinued";
+    }[] = [];
+
+    if (data.variants && data.variants.length > 0) {
+      data.variants.forEach((v, idx) => {
+        const cleanColor = v.color?.trim() || null;
+        const cleanSize = v.size?.trim() || null;
+        const autoCode = [productId, cleanColor, cleanSize, idx]
+          .filter(Boolean)
+          .join("-")
+          .toUpperCase()
+          .replace(/[^A-Z0-9-]+/g, "");
+        const rawCode = v.skuCode?.trim()
+          ? `${v.skuCode.trim().toUpperCase().replace(/[^A-Z0-9_-]+/g, "")}-${idx}`
+          : `SKU-${autoCode}`;
+        const vStock = Math.max(0, Math.floor(v.stock));
+        const skuStatus: "Active" | "OutOfStock" | "Discontinued" =
+          v.available === false ? "Discontinued" : vStock === 0 ? "OutOfStock" : "Active";
+        const vImages = Array.from(
+          new Set([
+            ...(v.images ?? []).map((u) => sanitizeImg(u)),
+            sanitizeImg(v.image || data.image),
+          ]),
+        ).slice(0, 12);
+        skuRows.push({
+          skuCode: rawCode,
+          color: cleanColor,
+          size: cleanSize,
+          price: v.price,
+          mrp: Math.max(v.price, v.mrp || v.price),
+          stock: vStock,
+          image: vImages[0] ?? image,
+          images: vImages,
+          skuStatus,
+        });
+      });
+    } else {
+      const colors = data.colors && data.colors.length > 0 ? data.colors : [null];
+      const sizes = data.sizes && data.sizes.length > 0 ? data.sizes : [null];
+      let idx = 0;
+      for (const color of colors) {
+        for (const size of sizes) {
+          skuRows.push({
+            skuCode: `SKU-${productId.toUpperCase()}-${idx}`,
             color,
             size,
-            data.price,
-            data.mrp || data.price,
-            data.stock ?? 10,
+            price: data.price,
+            mrp: data.mrp || data.price,
+            stock: data.stock ?? 10,
             image,
-          ],
-        );
-        idx++;
+            images: [image],
+            skuStatus: (data.stock ?? 10) === 0 ? "OutOfStock" : "Active",
+          });
+          idx++;
+        }
       }
     }
 
-    // 3. Insert primary product image
-    await query<ResultSetHeader>(
-      `INSERT INTO product_images (product_id, url, display_order) VALUES (?, ?, 0)`,
-      [productId, image],
-    );
+    const insertSkus = async () => {
+      for (let i = 0; i < skuRows.length; i++) {
+        const s = skuRows[i]!;
+        await query<ResultSetHeader>(
+          `INSERT INTO product_skus (id, product_id, sku_code, color, size, price, mrp, stock_quantity, image, status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            `sku_${productId}_${i}`,
+            productId,
+            s.skuCode,
+            s.color,
+            s.size,
+            s.price,
+            s.mrp,
+            s.stock,
+            s.image,
+            s.skuStatus,
+          ],
+        );
+      }
+    };
+
+    try {
+      await insertSkus();
+    } catch (skuErr) {
+      if (isDataTooLongError(skuErr)) {
+        await query<ResultSetHeader>(`ALTER TABLE product_skus MODIFY COLUMN image MEDIUMTEXT`);
+        await query<ResultSetHeader>(`DELETE FROM product_skus WHERE product_id = ?`, [productId]);
+        await insertSkus();
+      } else {
+        throw skuErr;
+      }
+    }
+
+    // 3. Insert product-level gallery images (sku_id = NULL) and per-SKU variant images
+    const mainGallery = Array.from(
+      new Set([
+        ...(data.images ?? []).map((u) => sanitizeImg(u)),
+        image,
+      ]),
+    ).slice(0, 12);
+    const insertGallery = async () => {
+      for (let i = 0; i < mainGallery.length; i++) {
+        await query<ResultSetHeader>(
+          `INSERT INTO product_images (product_id, sku_id, url, display_order) VALUES (?, NULL, ?, ?)`,
+          [productId, mainGallery[i]!, i],
+        );
+      }
+      for (let sIdx = 0; sIdx < skuRows.length; sIdx++) {
+        const sr = skuRows[sIdx]!;
+        const skuId = `sku_${productId}_${sIdx}`;
+        for (let i = 0; i < sr.images.length; i++) {
+          await query<ResultSetHeader>(
+            `INSERT INTO product_images (product_id, sku_id, url, display_order) VALUES (?, ?, ?, ?)`,
+            [productId, skuId, sr.images[i]!, i],
+          );
+        }
+      }
+    };
+    try {
+      await insertGallery();
+    } catch (imgErr) {
+      if (isDataTooLongError(imgErr)) {
+        await query<ResultSetHeader>(`ALTER TABLE product_images MODIFY COLUMN url MEDIUMTEXT`);
+        await query<ResultSetHeader>(`DELETE FROM product_images WHERE product_id = ?`, [productId]);
+        await insertGallery();
+      }
+    }
 
     return { success: true, productId };
   } catch (error) {
@@ -835,9 +1394,14 @@ export interface AdminPlatformStats {
   gmv: number;
   commissionEarned: number;
   totalOrders: number;
+  todayOrders: number;
+  todayGmv: number;
+  todayIncome: number;
+  totalVendors: number;
   activeVendors: number;
   totalCustomers: number;
   pendingApprovals: number;
+  pendingQaProducts: number;
   totalProducts: number;
 }
 
@@ -874,6 +1438,7 @@ export interface AdminSellerApp {
   category: string;
   status: "Pending" | "Approved" | "Rejected";
   submittedAt: string;
+  details?: SellerApplicationDetails | null;
 }
 
 export interface AdminPayoutRecord {
@@ -883,7 +1448,9 @@ export interface AdminPayoutRecord {
   amount: number;
   status: "Requested" | "Processing" | "Paid" | "Rejected";
   date: string;
+  paidAt?: string | null;
   referenceId: string | null;
+  vendorDetails?: VendorBankAndContactDetails | null;
 }
 
 export interface AdminOrderRecord {
@@ -899,18 +1466,39 @@ export interface AdminOrderRecord {
   deliveryAddress: string;
   itemsCount: number;
   date: string;
+  courierName?: string | null;
+  trackingNumber?: string | null;
+  trackingUrl?: string | null;
+}
+
+export interface CourierServiceRecord {
+  id: string;
+  name: string;
+  trackingUrl: string;
 }
 
 export interface AdminProductRecord {
   id: string;
+  vendorId?: string;
   name: string;
+  brand?: string;
   vendorName: string;
   category: string;
+  description?: string;
+  tag?: string | null;
   price: number;
   mrp?: number;
   stock: number;
   status: string;
   image: string | null;
+  createdAt?: string;
+}
+
+export interface AdminDailyRevenue {
+  date: string;
+  gmv: number;
+  income: number;
+  orders: number;
 }
 
 export interface AdminCouponRecord {
@@ -941,6 +1529,63 @@ export interface AdminMonthlyRevenue {
 /**
  * Fetch platform-wide metrics and collections for Admin Console
  */
+/**
+ * Fetch ALL products across ALL vendors (Draft / Active / Archived) for Admin Product QA.
+ * Uses an aggregated subquery on product_skus so GROUP BY never touches TEXT/MEDIUMTEXT columns.
+ */
+export async function getAllAdminProductsInDb(): Promise<AdminProductRecord[]> {
+  try {
+    const prodRows = await query<RowDataPacket[]>(`
+      SELECT 
+        p.id,
+        p.vendor_id,
+        p.name,
+        p.brand,
+        COALESCE(v.name, p.vendor_id) AS vendor_name,
+        p.category_id AS category,
+        p.description,
+        p.tag,
+        COALESCE(sk.min_price, 0) AS price,
+        COALESCE(sk.max_mrp, 0) AS mrp,
+        COALESCE(sk.total_stock, 0) AS stock,
+        p.status,
+        COALESCE(
+          (SELECT pi.url FROM product_images pi WHERE pi.product_id = p.id ORDER BY pi.display_order ASC, pi.id ASC LIMIT 1),
+          (SELECT s2.image FROM product_skus s2 WHERE s2.product_id = p.id AND s2.image IS NOT NULL AND s2.image != '' LIMIT 1)
+        ) AS image,
+        DATE_FORMAT(p.created_at, '%Y-%m-%d') AS created_at
+      FROM products p
+      LEFT JOIN vendors v ON p.vendor_id = v.id
+      LEFT JOIN (
+        SELECT product_id, MIN(price) AS min_price, MAX(mrp) AS max_mrp, SUM(stock_quantity) AS total_stock
+        FROM product_skus
+        GROUP BY product_id
+      ) sk ON sk.product_id = p.id
+      ORDER BY p.created_at DESC
+      LIMIT 300
+    `);
+    return prodRows.map((r) => ({
+      id: String(r["id"]),
+      vendorId: String(r["vendor_id"] || "nexora"),
+      name: String(r["name"]),
+      brand: String(r["brand"] || ""),
+      vendorName: String(r["vendor_name"]),
+      category: String(r["category"]),
+      description: String(r["description"] || ""),
+      tag: r["tag"] ? String(r["tag"]) : null,
+      price: Number(r["price"]),
+      mrp: Number(r["mrp"]),
+      stock: Number(r["stock"]),
+      status: String(r["status"]),
+      image: r["image"] ? String(r["image"]) : null,
+      createdAt: r["created_at"] ? String(r["created_at"]) : "",
+    }));
+  } catch (error) {
+    console.error("[MySQL] getAllAdminProductsInDb error:", error);
+    return [];
+  }
+}
+
 export async function getAdminConsoleData(): Promise<{
   stats: AdminPlatformStats;
   vendors: AdminVendorRecord[];
@@ -952,6 +1597,7 @@ export async function getAdminConsoleData(): Promise<{
   coupons: AdminCouponRecord[];
   categories: AdminCategoryRecord[];
   monthlyRevenue: AdminMonthlyRevenue[];
+  dailyRevenue: AdminDailyRevenue[];
 }> {
   try {
     // 1. Fetch vendors
@@ -1012,78 +1658,147 @@ export async function getAdminConsoleData(): Promise<{
       totalSpent: Number(r["total_spent"]),
     }));
 
-    // 3. Fetch seller applications
+    // 3. Fetch seller applications (including full JSON onboarding details)
+    await ensureSellerAppDetailsColumn();
     const appRows = await query<RowDataPacket[]>(`
-      SELECT id, store_name, owner_name, email, primary_category, status, DATE_FORMAT(submitted_at, '%Y-%m-%d') AS submitted_at
+      SELECT id, store_name, owner_name, email, primary_category, status, details_json,
+        DATE_FORMAT(submitted_at, '%Y-%m-%d') AS submitted_at
       FROM seller_applications
       ORDER BY submitted_at DESC
-    `);
-    const sellerApps: AdminSellerApp[] = appRows.map((r) => ({
-      id: Number(r["id"]),
-      storeName: r["store_name"],
-      ownerName: r["owner_name"],
-      email: r["email"],
-      category: r["primary_category"],
-      status: r["status"],
-      submittedAt: r["submitted_at"],
-    }));
+    `).catch(async () =>
+      query<RowDataPacket[]>(`
+        SELECT id, store_name, owner_name, email, primary_category, status,
+          DATE_FORMAT(submitted_at, '%Y-%m-%d') AS submitted_at
+        FROM seller_applications
+        ORDER BY submitted_at DESC
+      `),
+    );
+    const sellerApps: AdminSellerApp[] = appRows.map((r) => {
+      let parsedDetails: SellerApplicationDetails | null = null;
+      if (r["details_json"]) {
+        try {
+          parsedDetails = JSON.parse(String(r["details_json"])) as SellerApplicationDetails;
+        } catch {
+          parsedDetails = null;
+        }
+      }
+      return {
+        id: Number(r["id"]),
+        storeName: String(r["store_name"]),
+        ownerName: String(r["owner_name"]),
+        email: String(r["email"]),
+        category: String(r["primary_category"] || "General"),
+        status: r["status"] as AdminSellerApp["status"],
+        submittedAt: String(r["submitted_at"] || ""),
+        details: parsedDetails,
+      };
+    });
 
-    // 4. Fetch all payouts
+    // 4. Fetch all payouts enriched with vendor & registered bank details
     const payoutRows = await query<RowDataPacket[]>(`
       SELECT 
         vp.id, 
         vp.vendor_id, 
         COALESCE(v.name, vp.vendor_id) AS vendor_name,
+        v.city AS vendor_city,
+        u.email AS vendor_email,
+        u.phone AS vendor_phone,
+        u.full_name AS vendor_owner,
         vp.amount, 
         vp.status, 
         vp.reference_id, 
-        DATE_FORMAT(vp.created_at, '%Y-%m-%d') AS payout_date
+        DATE_FORMAT(vp.created_at, '%Y-%m-%d') AS payout_date,
+        DATE_FORMAT(vp.paid_at, '%Y-%m-%d %H:%i') AS paid_at
       FROM vendor_payouts vp
       LEFT JOIN vendors v ON vp.vendor_id = v.id
+      LEFT JOIN users u ON v.user_id = u.id
       ORDER BY vp.created_at DESC
     `);
-    const payouts: AdminPayoutRecord[] = payoutRows.map((r) => ({
-      id: r["id"],
-      vendorId: r["vendor_id"],
-      vendorName: r["vendor_name"],
-      amount: Number(r["amount"]),
-      status: r["status"],
-      date: r["payout_date"],
-      referenceId: r["reference_id"] || null,
-    }));
+    const payouts: AdminPayoutRecord[] = payoutRows.map((r) => {
+      const vName = String(r["vendor_name"] || r["vendor_id"]);
+      const vEmail = r["vendor_email"] ? String(r["vendor_email"]).trim().toLowerCase() : "";
+      const matchedApp = sellerApps.find(
+        (a) =>
+          a.storeName.trim().toLowerCase() === vName.trim().toLowerCase() ||
+          (vEmail && a.email.trim().toLowerCase() === vEmail),
+      );
+      const det = matchedApp?.details;
+      return {
+        id: String(r["id"]),
+        vendorId: String(r["vendor_id"]),
+        vendorName: vName,
+        amount: Number(r["amount"]),
+        status: r["status"] as AdminPayoutRecord["status"],
+        date: String(r["payout_date"]),
+        paidAt: r["paid_at"] ? String(r["paid_at"]) : null,
+        referenceId: r["reference_id"] ? String(r["reference_id"]) : null,
+        vendorDetails: {
+          storeName: vName,
+          ownerName: matchedApp?.ownerName || (r["vendor_owner"] ? String(r["vendor_owner"]) : undefined),
+          email: matchedApp?.email || (r["vendor_email"] ? String(r["vendor_email"]) : undefined),
+          phone: det?.phone || (r["vendor_phone"] ? String(r["vendor_phone"]) : undefined),
+          city: det?.city || (r["vendor_city"] ? String(r["vendor_city"]) : "Ahmedabad"),
+          businessType: det?.businessType,
+          gstin: det?.gstin,
+          pan: det?.pan,
+          accountHolder: det?.accountHolder,
+          bankName: det?.bankName,
+          accountNumber: det?.accountNumber,
+          ifsc: det?.ifsc,
+        },
+      };
+    });
 
     // 5. Aggregate platform totals
     const orderTotals = await query<RowDataPacket[]>(`
       SELECT 
         COUNT(*) AS total_orders,
-        COALESCE(SUM(total), 0) AS gmv
+        COALESCE(SUM(total), 0) AS gmv,
+        SUM(CASE WHEN DATE(created_at) = CURDATE() THEN 1 ELSE 0 END) AS today_orders,
+        COALESCE(SUM(CASE WHEN DATE(created_at) = CURDATE() THEN total ELSE 0 END), 0) AS today_gmv
       FROM orders
       WHERE status != 'Cancelled'
     `);
     const commissionTotals = await query<RowDataPacket[]>(`
-      SELECT COALESCE(SUM(commission_amount), 0) AS total_commission
-      FROM order_items
-      WHERE fulfillment_status != 'Cancelled'
+      SELECT 
+        COALESCE(SUM(oi.commission_amount), 0) AS total_commission,
+        COALESCE(SUM(CASE WHEN DATE(o.created_at) = CURDATE() THEN oi.commission_amount ELSE 0 END), 0) AS today_commission
+      FROM order_items oi
+      LEFT JOIN orders o ON oi.order_id = o.id
+      WHERE oi.fulfillment_status != 'Cancelled'
+        AND COALESCE(o.status, 'Processing') != 'Cancelled'
     `);
     const productCountRow = await query<RowDataPacket[]>(`SELECT COUNT(*) AS total_prods FROM products`);
 
     const gmv = Number(orderTotals[0]?.["gmv"]) || 0;
     const commissionEarned = Number(commissionTotals[0]?.["total_commission"]) || 0;
     const totalOrders = Number(orderTotals[0]?.["total_orders"]) || 0;
+    const todayOrders = Number(orderTotals[0]?.["today_orders"]) || 0;
+    const todayGmv = Number(orderTotals[0]?.["today_gmv"]) || 0;
+    const todayIncome = Number(commissionTotals[0]?.["today_commission"]) || 0;
     const totalProducts = Number(productCountRow[0]?.["total_prods"]) || 0;
     const pendingApprovals = sellerApps.filter((a) => a.status === "Pending").length;
+
+    // 7. Fetch platform products via isolated helper (never fails on GROUP BY strict mode)
+    const products: AdminProductRecord[] = await getAllAdminProductsInDb();
 
     const stats: AdminPlatformStats = {
       gmv,
       commissionEarned,
       totalOrders,
+      todayOrders,
+      todayGmv,
+      todayIncome,
+      totalVendors: vendors.length,
       activeVendors: vendors.filter((v) => v.status === "Active").length,
       totalCustomers: customers.length,
       pendingApprovals,
+      pendingQaProducts: products.filter((p) => p.status === "Draft").length,
       totalProducts,
     };
 
-    // 6. Fetch recent platform orders
+    // 6. Fetch recent platform orders (with live courier tracking columns)
+    await ensureCourierAndTrackingTables();
     const orderRows = await query<RowDataPacket[]>(`
       SELECT 
         o.id,
@@ -1096,13 +1811,16 @@ export async function getAdminConsoleData(): Promise<{
         o.payment_method,
         o.payment_status,
         o.delivery_address,
+        o.courier_name,
+        o.tracking_number,
+        o.tracking_url,
         COUNT(oi.id) AS items_count,
         DATE_FORMAT(o.created_at, '%Y-%m-%d') AS order_date
       FROM orders o
       LEFT JOIN users u ON o.user_id = u.id
       LEFT JOIN order_items oi ON o.id = oi.order_id
       LEFT JOIN products p ON oi.product_id = p.id
-      GROUP BY o.id, u.full_name, o.total, o.status, o.payment_method, o.payment_status, o.delivery_address, o.created_at
+      GROUP BY o.id, u.full_name, o.total, o.status, o.payment_method, o.payment_status, o.delivery_address, o.courier_name, o.tracking_number, o.tracking_url, o.created_at
       ORDER BY o.created_at DESC
       LIMIT 100
     `);
@@ -1119,37 +1837,9 @@ export async function getAdminConsoleData(): Promise<{
       deliveryAddress: String(r["delivery_address"] || ""),
       itemsCount: Number(r["items_count"]) || 1,
       date: String(r["order_date"]),
-    }));
-
-    // 7. Fetch platform products
-    const prodRows = await query<RowDataPacket[]>(`
-      SELECT 
-        p.id,
-        p.name,
-        COALESCE(v.name, p.vendor_id) AS vendor_name,
-        p.category_id AS category,
-        COALESCE(MIN(s.price), 0) AS price,
-        COALESCE(MAX(s.mrp), 0) AS mrp,
-        COALESCE(SUM(s.stock_quantity), 0) AS stock,
-        p.status,
-        MIN(s.image) AS image
-      FROM products p
-      LEFT JOIN vendors v ON p.vendor_id = v.id
-      LEFT JOIN product_skus s ON p.id = s.product_id
-      GROUP BY p.id, p.name, v.name, p.vendor_id, p.category_id, p.status
-      ORDER BY p.created_at DESC
-      LIMIT 200
-    `);
-    const products: AdminProductRecord[] = prodRows.map((r) => ({
-      id: String(r["id"]),
-      name: String(r["name"]),
-      vendorName: String(r["vendor_name"]),
-      category: String(r["category"]),
-      price: Number(r["price"]),
-      mrp: Number(r["mrp"]),
-      stock: Number(r["stock"]),
-      status: String(r["status"]),
-      image: r["image"] ? String(r["image"]) : null,
+      courierName: r["courier_name"] ? String(r["courier_name"]) : null,
+      trackingNumber: r["tracking_number"] ? String(r["tracking_number"]) : null,
+      trackingUrl: r["tracking_url"] ? String(r["tracking_url"]) : null,
     }));
 
     // 8. Fetch coupons
@@ -1203,6 +1893,36 @@ export async function getAdminConsoleData(): Promise<{
       orders: Number(r["orders"]),
     }));
 
+    // 11. Fetch daily revenue & income buckets for custom/periodic filtering
+    const dailyRows = await query<RowDataPacket[]>(`
+      SELECT
+        o_agg.day AS date,
+        o_agg.gmv,
+        COALESCE(c_agg.income, 0) AS income,
+        o_agg.orders
+      FROM (
+        SELECT DATE_FORMAT(created_at, '%Y-%m-%d') AS day, COALESCE(SUM(total), 0) AS gmv, COUNT(*) AS orders
+        FROM orders
+        WHERE status != 'Cancelled'
+        GROUP BY DATE_FORMAT(created_at, '%Y-%m-%d')
+      ) o_agg
+      LEFT JOIN (
+        SELECT DATE_FORMAT(o.created_at, '%Y-%m-%d') AS day, COALESCE(SUM(oi.commission_amount), 0) AS income
+        FROM order_items oi
+        INNER JOIN orders o ON oi.order_id = o.id
+        WHERE o.status != 'Cancelled' AND oi.fulfillment_status != 'Cancelled'
+        GROUP BY DATE_FORMAT(o.created_at, '%Y-%m-%d')
+      ) c_agg ON o_agg.day = c_agg.day
+      ORDER BY o_agg.day ASC
+      LIMIT 1000
+    `);
+    const dailyRevenue: AdminDailyRevenue[] = dailyRows.map((r) => ({
+      date: String(r["date"]),
+      gmv: Number(r["gmv"]) || 0,
+      income: Number(r["income"]) || 0,
+      orders: Number(r["orders"]) || 0,
+    }));
+
     return {
       stats,
       vendors,
@@ -1214,6 +1934,7 @@ export async function getAdminConsoleData(): Promise<{
       coupons,
       categories,
       monthlyRevenue,
+      dailyRevenue,
     };
   } catch (error) {
     console.error("[MySQL] getAdminConsoleData error:", error);
@@ -1222,9 +1943,14 @@ export async function getAdminConsoleData(): Promise<{
         gmv: 0,
         commissionEarned: 0,
         totalOrders: 0,
+        todayOrders: 0,
+        todayGmv: 0,
+        todayIncome: 0,
+        totalVendors: 0,
         activeVendors: 0,
         totalCustomers: 0,
         pendingApprovals: 0,
+        pendingQaProducts: 0,
         totalProducts: 0,
       },
       vendors: [],
@@ -1236,17 +1962,130 @@ export async function getAdminConsoleData(): Promise<{
       coupons: [],
       categories: [],
       monthlyRevenue: [],
+      dailyRevenue: [],
     };
   }
 }
 
+export interface SellerApprovalResult {
+  success: boolean;
+  vendorId?: string;
+  email?: string;
+  storeName?: string;
+  generatedPassword?: string;
+  emailSent?: boolean;
+  emailNote?: string;
+}
+
+function generateSecurePassword(): string {
+  const upper = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const lower = "abcdefghijkmnopqrstuvwxyz";
+  const digits = "23456789";
+  const pick = (chars: string) => chars[Math.floor(Math.random() * chars.length)] ?? "X";
+  const body = Array.from({ length: 8 }, (_, i) =>
+    i % 3 === 0 ? pick(upper) : i % 3 === 1 ? pick(lower) : pick(digits),
+  ).join("");
+  return `Gnd@${body}`;
+}
+
+async function sendTransactionalEmail(params: {
+  to: string;
+  subject: string;
+  html: string;
+}): Promise<{ sent: boolean; note: string }> {
+  const smtpUser = process.env["SMTP_USER"]?.trim();
+  const smtpPass = process.env["SMTP_PASS"]?.trim();
+  const smtpHost = process.env["SMTP_HOST"]?.trim() || "smtp.gmail.com";
+  const smtpPort = Number(process.env["SMTP_PORT"] || 465);
+  const fromEmail =
+    process.env["EMAIL_FROM"]?.trim() ||
+    (smtpUser ? `Gujju ni Dukan <${smtpUser}>` : "Gujju ni Dukan <onboarding@resend.dev>");
+
+  if (smtpUser && smtpPass) {
+    try {
+      const nodemailer = (await import("nodemailer")).default;
+      const transporter = nodemailer.createTransport({
+        host: smtpHost,
+        port: smtpPort,
+        secure: smtpPort === 465,
+        auth: { user: smtpUser, pass: smtpPass.replace(/\s+/g, "") },
+      });
+      await transporter.sendMail({
+        from: fromEmail,
+        to: params.to,
+        subject: params.subject,
+        html: params.html,
+      });
+      return { sent: true, note: `Email sent automatically to ${params.to} via SMTP.` };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Unknown SMTP error";
+      console.warn("[Email] SMTP send failed:", msg);
+      return { sent: false, note: `SMTP error: ${msg}.` };
+    }
+  }
+
+  const apiKey = process.env["RESEND_API_KEY"]?.trim();
+  if (apiKey) {
+    try {
+      const resp = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          from: fromEmail,
+          to: [params.to],
+          subject: params.subject,
+          html: params.html,
+        }),
+      });
+      if (!resp.ok) {
+        return { sent: false, note: `Email provider error (${resp.status}).` };
+      }
+      return { sent: true, note: `Email sent automatically to ${params.to}.` };
+    } catch {
+      return { sent: false, note: "Could not reach email service." };
+    }
+  }
+
+  return {
+    sent: false,
+    note: "Add SMTP_USER & SMTP_PASS in .env to send emails automatically.",
+  };
+}
+
+async function sendVendorWelcomeEmail(params: {
+  to: string;
+  ownerName: string;
+  storeName: string;
+  password: string;
+}): Promise<{ sent: boolean; note: string }> {
+  return sendTransactionalEmail({
+    to: params.to,
+    subject: `Welcome to Gujju ni Dukan — ${params.storeName} Approved!`,
+    html: `
+      <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;border:1px solid #e7dfd1;border-radius:16px;">
+        <h2 style="color:#171e35;margin-top:0;">Congratulations, ${params.ownerName}!</h2>
+        <p style="color:#444;">Your seller application for <strong>${params.storeName}</strong> on <strong>Gujju ni Dukan</strong> has been verified and approved.</p>
+        <div style="background:#faf6ef;border:1px solid #d4a34e;border-radius:12px;padding:16px;margin:20px 0;">
+          <p style="margin:0 0 8px;"><strong>Login Email:</strong> ${params.to}</p>
+          <p style="margin:0;"><strong>Generated Password:</strong> <code style="font-size:15px;font-weight:bold;color:#171e35;">${params.password}</code></p>
+        </div>
+        <p style="color:#555;font-size:13px;">Sign in to your Seller Dashboard to start adding products and managing orders. You can change your password after signing in.</p>
+      </div>
+    `,
+  });
+}
+
 /**
- * Admin action: Approve or reject a seller onboarding application
+ * Admin action: Approve or reject a seller onboarding application.
+ * On Approve: creates vendor store, creates/updates vendor login user with auto-generated password, and emails credentials.
  */
 export async function updateSellerAppStatus(
   appId: number,
   status: "Approved" | "Rejected",
-): Promise<boolean> {
+): Promise<SellerApprovalResult> {
   try {
     await query<ResultSetHeader>(`UPDATE seller_applications SET status = ? WHERE id = ?`, [
       status,
@@ -1254,32 +2093,105 @@ export async function updateSellerAppStatus(
     ]);
 
     if (status === "Approved") {
-      // Find app row and provision vendor in `vendors` table
+      await ensureSellerAppDetailsColumn();
       const rows = await query<RowDataPacket[]>(
-        `SELECT store_name, owner_name, email, primary_category FROM seller_applications WHERE id = ?`,
+        `SELECT store_name, owner_name, email, primary_category, details_json
+         FROM seller_applications WHERE id = ?`,
         [appId],
+      ).catch(async () =>
+        query<RowDataPacket[]>(
+          `SELECT store_name, owner_name, email, primary_category
+           FROM seller_applications WHERE id = ?`,
+          [appId],
+        ),
       );
       if (rows[0]) {
         const app = rows[0];
-        const vendorId = app["store_name"].toLowerCase().replace(/[^a-z0-9]+/g, "-");
+        const storeName = String(app["store_name"]);
+        const ownerName = String(app["owner_name"]);
+        const email = String(app["email"]).trim().toLowerCase();
+        let details: SellerApplicationDetails = {};
+        if (app["details_json"]) {
+          try {
+            details = JSON.parse(String(app["details_json"])) as SellerApplicationDetails;
+          } catch {
+            details = {};
+          }
+        }
+        const vendorId =
+          storeName
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, "-")
+            .replace(/(^-|-$)/g, "") || `vendor-${appId}`;
+        const city = details.city?.trim() || "Ahmedabad";
+        const tagline = details.tagline?.trim() || `Official store for ${storeName}`;
+
+        // Generate password & create/update vendor login account in `users`
+        // Schema links vendors.user_id -> users.id (users table does NOT have a vendor_id column)
+        const generatedPassword = generateSecurePassword();
+        const passwordHash = await bcrypt.hash(generatedPassword, 10);
+        const existingUser = await query<RowDataPacket[]>(
+          `SELECT id FROM users WHERE LOWER(email) = ? LIMIT 1`,
+          [email],
+        );
+        let userId: string;
+        if (existingUser[0]) {
+          userId = String(existingUser[0]["id"]);
+          await query<ResultSetHeader>(
+            `UPDATE users SET password_hash = ?, role = 'vendor', full_name = ?, phone = COALESCE(?, phone), status = 'active'
+             WHERE id = ?`,
+            [passwordHash, ownerName, details.phone || null, userId],
+          );
+        } else {
+          userId = `usr_vnd_${Date.now()}_${Math.floor(Math.random() * 900 + 100)}`;
+          await query<ResultSetHeader>(
+            `INSERT INTO users (id, email, password_hash, full_name, phone, role, status)
+             VALUES (?, ?, ?, ?, ?, 'vendor', 'active')`,
+            [userId, email, passwordHash, ownerName, details.phone || null],
+          );
+        }
+
         await query<ResultSetHeader>(
-          `INSERT INTO vendors (id, name, slug, tagline, story, city, status, is_verified, commission_rate)
-           VALUES (?, ?, ?, ?, ?, 'Ahmedabad', 'approved', TRUE, 10.00)
-           ON DUPLICATE KEY UPDATE status = 'approved'`,
+          `INSERT INTO vendors (id, user_id, name, slug, tagline, story, city, status, is_verified, commission_rate)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'approved', TRUE, 10.00)
+           ON DUPLICATE KEY UPDATE
+             user_id = VALUES(user_id),
+             status = 'approved',
+             is_verified = TRUE,
+             city = VALUES(city)`,
           [
             vendorId,
-            app["store_name"],
+            userId,
+            storeName,
             vendorId,
-            `Official store for ${app["store_name"]}`,
-            `Official store for ${app["store_name"]} curated by ${app["owner_name"]}.`,
+            tagline,
+            `Verified seller store for ${storeName} managed by ${ownerName}.`,
+            city,
           ],
         );
+
+        const mail = await sendVendorWelcomeEmail({
+          to: email,
+          ownerName,
+          storeName,
+          password: generatedPassword,
+        });
+
+        return {
+          success: true,
+          vendorId,
+          email,
+          storeName,
+          generatedPassword,
+          emailSent: mail.sent,
+          emailNote: mail.note,
+        };
       }
     }
-    return true;
+    return { success: true };
   } catch (error) {
     console.error("[MySQL] updateSellerAppStatus error:", error);
-    return false;
+    return { success: false };
   }
 }
 
@@ -1443,15 +2355,20 @@ export interface UserOrderRecord {
   total: number;
   status: "Processing" | "Shipped" | "Out for delivery" | "Delivered" | "Cancelled";
   address: string;
+  courierName?: string | null;
+  trackingNumber?: string | null;
+  trackingUrl?: string | null;
 }
 
 /**
- * Fetch a customer's order history from MySQL
+ * Fetch a customer's order history from MySQL (with live courier tracking info)
  */
 export async function getUserOrders(userId: string): Promise<UserOrderRecord[]> {
   try {
+    await ensureCourierAndTrackingTables();
     const orders = await query<RowDataPacket[]>(
-      `SELECT id, total, status, delivery_address, DATE_FORMAT(created_at, '%Y-%m-%d') AS order_date
+      `SELECT id, total, status, delivery_address, courier_name, tracking_number, tracking_url,
+              DATE_FORMAT(created_at, '%Y-%m-%d') AS order_date
        FROM orders
        WHERE user_id = ?
        ORDER BY created_at DESC`,
@@ -1489,6 +2406,9 @@ export async function getUserOrders(userId: string): Promise<UserOrderRecord[]> 
       total: Number(o["total"]),
       status: o["status"] as UserOrderRecord["status"],
       address: String(o["delivery_address"]),
+      courierName: o["courier_name"] ? String(o["courier_name"]) : null,
+      trackingNumber: o["tracking_number"] ? String(o["tracking_number"]) : null,
+      trackingUrl: o["tracking_url"] ? String(o["tracking_url"]) : null,
     }));
   } catch (error) {
     console.warn("[MySQL] getUserOrders failed:", (error as Error).message);
@@ -1668,41 +2588,353 @@ export async function updateVendorStatusInDb(
   }
 }
 
-/**
- * Admin action: Update master order status in MySQL
- */
-export async function updateAdminOrderStatusInDb(
-  orderId: string,
-  status: "Processing" | "Shipped" | "Out for delivery" | "Delivered" | "Cancelled",
-): Promise<boolean> {
+let courierSchemaEnsured = false;
+
+export async function ensureCourierAndTrackingTables(): Promise<void> {
+  if (courierSchemaEnsured) return;
   try {
-    const res = await query<ResultSetHeader>(
-      `UPDATE orders SET status = ? WHERE id = ?`,
-      [status, orderId],
+    await query<ResultSetHeader>(`
+      CREATE TABLE IF NOT EXISTS courier_services (
+        id VARCHAR(64) PRIMARY KEY,
+        name VARCHAR(120) NOT NULL,
+        tracking_url VARCHAR(500) NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+    const [cntRow] = await query<RowDataPacket[]>(`SELECT COUNT(*) AS c FROM courier_services`);
+    if (Number(cntRow?.["c"] || 0) === 0) {
+      await query<ResultSetHeader>(
+        `INSERT INTO courier_services (id, name, tracking_url) VALUES
+          ('delhivery', 'Delhivery', 'https://www.delhivery.com/track/package/{tracking}'),
+          ('bluedart', 'BlueDart', 'https://www.bluedart.com/tracking/{tracking}'),
+          ('indiapost', 'India Post', 'https://www.indiapost.gov.in/_layouts/15/dop.portal.tracking/trackconsignment.aspx?consignment={tracking}')`,
+      ).catch(() => {});
+    }
+    for (const colSql of [
+      `ALTER TABLE orders ADD COLUMN courier_name VARCHAR(120) NULL`,
+      `ALTER TABLE orders ADD COLUMN tracking_number VARCHAR(120) NULL`,
+      `ALTER TABLE orders ADD COLUMN tracking_url VARCHAR(600) NULL`,
+      `ALTER TABLE order_items MODIFY COLUMN fulfillment_status ENUM('Processing', 'Packed', 'Shipped', 'Out for delivery', 'Delivered', 'Returned', 'Cancelled') NOT NULL DEFAULT 'Processing'`,
+    ]) {
+      await query<ResultSetHeader>(colSql).catch(() => {});
+    }
+    courierSchemaEnsured = true;
+  } catch {
+    // Non-fatal if DB offline
+  }
+}
+
+export async function getCourierServicesInDb(): Promise<CourierServiceRecord[]> {
+  try {
+    await ensureCourierAndTrackingTables();
+    const rows = await query<RowDataPacket[]>(
+      `SELECT id, name, tracking_url FROM courier_services ORDER BY created_at ASC`,
     );
+    return rows.map((r) => ({
+      id: String(r["id"]),
+      name: String(r["name"]),
+      trackingUrl: String(r["tracking_url"]),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export async function createCourierServiceInDb(
+  name: string,
+  trackingUrl: string,
+): Promise<{ success: boolean; courier?: CourierServiceRecord }> {
+  try {
+    await ensureCourierAndTrackingTables();
+    const cleanName = name.trim();
+    const cleanUrl = trackingUrl.trim();
+    const id =
+      cleanName
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/(^-|-$)/g, "") +
+      "-" +
+      Date.now().toString(36).slice(-4);
+    await query<ResultSetHeader>(
+      `INSERT INTO courier_services (id, name, tracking_url) VALUES (?, ?, ?)`,
+      [id, cleanName, cleanUrl],
+    );
+    return { success: true, courier: { id, name: cleanName, trackingUrl: cleanUrl } };
+  } catch (err) {
+    console.error("[MySQL] createCourierServiceInDb error:", err);
+    return { success: false };
+  }
+}
+
+export async function deleteCourierServiceInDb(id: string): Promise<boolean> {
+  try {
+    await ensureCourierAndTrackingTables();
+    const res = await query<ResultSetHeader>(`DELETE FROM courier_services WHERE id = ?`, [id]);
     return res.affectedRows > 0;
-  } catch (error) {
-    console.error("[MySQL] updateAdminOrderStatusInDb error:", error);
+  } catch {
     return false;
   }
 }
 
 /**
- * Admin action: Update product name, price, MRP, stock, and status
+ * Admin action: Update master order status + courier tracking info in MySQL and email live tracking link to customer
+ */
+export async function updateAdminOrderStatusInDb(
+  orderId: string,
+  status: "Processing" | "Shipped" | "Out for delivery" | "Delivered" | "Cancelled",
+  tracking?: {
+    courierName?: string | undefined;
+    trackingNumber?: string | undefined;
+    trackingUrl?: string | undefined;
+  },
+): Promise<{
+  success: boolean;
+  emailSent?: boolean;
+  emailNote?: string;
+  customerEmail?: string;
+}> {
+  try {
+    await ensureCourierAndTrackingTables();
+    const sets = ["status = ?"];
+    const vals: (string | null)[] = [status];
+    if (tracking?.courierName !== undefined) {
+      sets.push("courier_name = ?");
+      vals.push(tracking.courierName.trim() || null);
+    }
+    if (tracking?.trackingNumber !== undefined) {
+      sets.push("tracking_number = ?");
+      vals.push(tracking.trackingNumber.trim() || null);
+    }
+    if (tracking?.trackingUrl !== undefined) {
+      sets.push("tracking_url = ?");
+      vals.push(tracking.trackingUrl.trim() || null);
+    }
+    vals.push(orderId);
+
+    const res = await query<ResultSetHeader>(
+      `UPDATE orders SET ${sets.join(", ")} WHERE id = ?`,
+      vals,
+    );
+
+    if (res.affectedRows === 0) {
+      return { success: false };
+    }
+
+    // Fetch customer email & send order status + live tracking email
+    const custRows = await query<RowDataPacket[]>(
+      `SELECT u.email, u.full_name, o.courier_name, o.tracking_number, o.tracking_url
+       FROM orders o
+       LEFT JOIN users u ON o.user_id = u.id
+       WHERE o.id = ?
+       LIMIT 1`,
+      [orderId],
+    );
+    const cust = custRows[0];
+    const customerEmail = cust?.["email"] ? String(cust["email"]).trim() : "";
+    const customerName = cust?.["full_name"] ? String(cust["full_name"]) : "Customer";
+    const cName = cust?.["courier_name"] ? String(cust["courier_name"]) : tracking?.courierName || "";
+    const tNum = cust?.["tracking_number"]
+      ? String(cust["tracking_number"])
+      : tracking?.trackingNumber || orderId;
+    const tUrl = cust?.["tracking_url"] ? String(cust["tracking_url"]) : tracking?.trackingUrl || "";
+
+    if (customerEmail) {
+      const mail = await sendTransactionalEmail({
+        to: customerEmail,
+        subject: `Order ${orderId} is now ${status} — Gujju ni Dukan`,
+        html: `
+          <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;border:1px solid #e7dfd1;border-radius:16px;">
+            <h2 style="color:#171e35;margin-top:0;">Order Update: ${status}</h2>
+            <p style="color:#444;">Hi ${customerName}, your order <strong>${orderId}</strong> has been updated to <strong>${status}</strong>.</p>
+            ${
+              cName || tUrl
+                ? `<div style="background:#faf6ef;border:1px solid #d4a34e;border-radius:12px;padding:16px;margin:20px 0;">
+                    ${cName ? `<p style="margin:0 0 6px;"><strong>Courier Partner:</strong> ${cName}</p>` : ""}
+                    ${tNum ? `<p style="margin:0 0 12px;"><strong>Tracking / Order No:</strong> <code>${tNum}</code></p>` : ""}
+                    ${
+                      tUrl
+                        ? `<a href="${tUrl}" style="display:inline-block;background:#171e35;color:#faf6ef;text-decoration:none;padding:10px 20px;border-radius:999px;font-weight:bold;font-size:13px;">Track Your Shipment →</a>`
+                        : ""
+                    }
+                  </div>`
+                : ""
+            }
+            <p style="color:#666;font-size:12px;">You can also view live order updates anytime in your Gujju ni Dukan Account → My Orders.</p>
+          </div>
+        `,
+      });
+      return {
+        success: true,
+        emailSent: mail.sent,
+        emailNote: mail.note,
+        customerEmail,
+      };
+    }
+
+    return {
+      success: true,
+      emailSent: false,
+      emailNote: "Order updated (no customer email linked to this order).",
+    };
+  } catch (error) {
+    console.error("[MySQL] updateAdminOrderStatusInDb error:", error);
+    return { success: false };
+  }
+}
+
+/**
+ * Admin / Seller action: Update full product details, images, variants, specs, price, stock & status
  */
 export async function updateAdminProductInDb(
   productId: string,
-  data: { name: string; price: number; mrp: number; stock: number; status: "Active" | "Draft" | "Archived" },
+  data: {
+    name: string;
+    price: number;
+    mrp: number;
+    stock: number;
+    status: "Active" | "Draft" | "Archived";
+    description?: string | undefined;
+    category?: string | undefined;
+    image?: string | undefined;
+    images?: string[] | undefined;
+    tag?: string | undefined;
+    specs?: Record<string, string> | undefined;
+    variants?:
+      | {
+          skuCode?: string | undefined;
+          color?: string | undefined;
+          size?: string | undefined;
+          price: number;
+          mrp?: number | undefined;
+          stock: number;
+          image?: string | undefined;
+          images?: string[] | undefined;
+          available?: boolean | undefined;
+        }[]
+      | undefined;
+  },
 ): Promise<boolean> {
   try {
+    const prodSets = ["name = ?", "status = ?"];
+    const prodVals: (string | number | null)[] = [data.name.trim(), data.status];
+    if (data.description !== undefined) {
+      prodSets.push("description = ?");
+      prodVals.push(data.description.trim());
+    }
+    if (data.category !== undefined && data.category.trim()) {
+      prodSets.push("category_id = ?");
+      prodVals.push(data.category.trim());
+    }
+    if (data.tag !== undefined) {
+      prodSets.push("tag = ?");
+      prodVals.push(data.tag.trim() || null);
+    }
+    if (data.specs !== undefined) {
+      prodSets.push("specs = ?");
+      prodVals.push(JSON.stringify(data.specs));
+    }
+    prodVals.push(productId);
     await query<ResultSetHeader>(
-      `UPDATE products SET name = ?, status = ? WHERE id = ?`,
-      [data.name.trim(), data.status, productId],
+      `UPDATE products SET ${prodSets.join(", ")} WHERE id = ?`,
+      prodVals,
     );
-    await query<ResultSetHeader>(
-      `UPDATE product_skus SET price = ?, mrp = ?, stock_quantity = ? WHERE product_id = ?`,
-      [data.price, data.mrp, data.stock, productId],
-    );
+
+    if (data.variants && data.variants.length > 0) {
+      // Replace SKUs cleanly with proper unique `id` (varchar PK), unique `sku_code`, and valid ENUM status
+      await query<ResultSetHeader>(`DELETE FROM product_images WHERE product_id = ?`, [productId]).catch(() => {});
+      await query<ResultSetHeader>(`DELETE FROM product_skus WHERE product_id = ?`, [productId]);
+
+      const usedSkuCodes = new Set<string>();
+      for (let i = 0; i < data.variants.length; i++) {
+        const v = data.variants[i];
+        if (!v) continue;
+        const skuId = `sku-${productId.slice(0, 20)}-${Date.now().toString(36)}-${i}`;
+        const rawCode =
+          v.skuCode?.trim() || `${productId.slice(0, 12).toUpperCase()}-V${i + 1}`;
+        let skuCode = rawCode.slice(0, 90);
+        if (usedSkuCodes.has(skuCode.toLowerCase())) {
+          skuCode = `${rawCode.slice(0, 82)}-${i + 1}`;
+        }
+        usedSkuCodes.add(skuCode.toLowerCase());
+
+        const vImg = (v.image || v.images?.[0] || data.image || "").trim() || null;
+        const skuStatus =
+          v.available === false
+            ? "Discontinued"
+            : v.stock === 0
+              ? "OutOfStock"
+              : "Active";
+
+        await query<ResultSetHeader>(
+          `INSERT INTO product_skus (id, product_id, sku_code, color, size, price, mrp, stock_quantity, image, status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON DUPLICATE KEY UPDATE
+             sku_code = CONCAT(VALUES(sku_code), '-', SUBSTRING(MD5(RAND()), 1, 4)),
+             color = VALUES(color),
+             size = VALUES(size),
+             price = VALUES(price),
+             mrp = VALUES(mrp),
+             stock_quantity = VALUES(stock_quantity),
+             image = VALUES(image),
+             status = VALUES(status)`,
+          [
+            skuId,
+            productId,
+            skuCode,
+            v.color?.trim() || null,
+            v.size?.trim() || null,
+            v.price,
+            v.mrp ?? v.price,
+            v.stock,
+            vImg,
+            skuStatus,
+          ],
+        );
+
+        // Save all gallery images belonging to this specific variant linked via sku_id
+        const vGallery = Array.from(
+          new Set([...(v.images ?? []), ...(v.image ? [v.image] : [])].map((u) => u.trim()).filter(Boolean)),
+        );
+        for (let g = 0; g < vGallery.length; g++) {
+          await query<ResultSetHeader>(
+            `INSERT INTO product_images (product_id, sku_id, url, display_order) VALUES (?, ?, ?, ?)`,
+            [productId, skuId, vGallery[g]!, i * 100 + g],
+          ).catch((imgErr) => {
+            console.warn("[MySQL] product_images insert warning:", (imgErr as Error).message);
+          });
+        }
+      }
+    } else {
+      const skuSets = ["price = ?", "mrp = ?", "stock_quantity = ?"];
+      const skuVals: (string | number)[] = [data.price, data.mrp, data.stock];
+      if (data.image !== undefined && data.image.trim()) {
+        skuSets.push("image = ?");
+        skuVals.push(data.image.trim());
+      }
+      skuVals.push(productId);
+      await query<ResultSetHeader>(
+        `UPDATE product_skus SET ${skuSets.join(", ")} WHERE product_id = ?`,
+        skuVals,
+      );
+    }
+
+    // Only sync product_images separately when variants were NOT already synced above
+    if (!data.variants || data.variants.length === 0) {
+      if (data.images && data.images.length > 0) {
+        await query<ResultSetHeader>(`DELETE FROM product_images WHERE product_id = ?`, [productId]).catch(() => {});
+        for (let i = 0; i < data.images.length; i++) {
+          await query<ResultSetHeader>(
+            `INSERT INTO product_images (product_id, url, display_order) VALUES (?, ?, ?)`,
+            [productId, data.images[i]!, i],
+          ).catch(() => {});
+        }
+      } else if (data.image !== undefined && data.image.trim()) {
+        await query<ResultSetHeader>(
+          `UPDATE product_images SET url = ? WHERE product_id = ? AND display_order = 0`,
+          [data.image.trim(), productId],
+        ).catch(() => {});
+      }
+    }
     return true;
   } catch (error) {
     console.error("[MySQL] updateAdminProductInDb error:", error);
@@ -1940,6 +3172,15 @@ export async function getDbCategories(): Promise<AdminCategoryRecord[]> {
   }
 }
 
+function isDataTooLongError(err: unknown): boolean {
+  const e = err as { code?: string; errno?: number; message?: string } | null;
+  return (
+    e?.code === "ER_DATA_TOO_LONG" ||
+    e?.errno === 1406 ||
+    Boolean(e?.message?.toLowerCase().includes("data too long"))
+  );
+}
+
 /**
  * Create a new category in MySQL
  */
@@ -1957,15 +3198,28 @@ export async function createCategoryInDb(data: {
       .replace(/(^-|-$)/g, "");
     const id = slug || `cat-${Date.now().toString(36)}`;
     const rawImg = data.image?.trim() || "";
-    const image = rawImg.length > 500 ? "" : rawImg || img.watch;
+    const image = rawImg.length <= 350_000 ? rawImg || img.watch : img.watch;
     const commissionRate = data.commissionRate ?? 10;
     const displayOrder = data.displayOrder ?? 0;
 
-    await query<ResultSetHeader>(
-      `INSERT INTO categories (id, name, slug, image, commission_rate, display_order)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      [id, cleanName, id, image, commissionRate, displayOrder],
-    );
+    const runInsert = () =>
+      query<ResultSetHeader>(
+        `INSERT INTO categories (id, name, slug, image, commission_rate, display_order)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [id, cleanName, id, image, commissionRate, displayOrder],
+      );
+
+    try {
+      await runInsert();
+    } catch (insertErr) {
+      if (isDataTooLongError(insertErr)) {
+        await query<ResultSetHeader>(`ALTER TABLE categories MODIFY COLUMN image MEDIUMTEXT`);
+        await runInsert();
+      } else {
+        throw insertErr;
+      }
+    }
+
     return {
       success: true,
       category: {
@@ -1979,8 +3233,12 @@ export async function createCategoryInDb(data: {
       },
     };
   } catch (error) {
+    const msg = (error as Error).message;
     console.error("[MySQL] createCategoryInDb error:", error);
-    return { success: false, error: (error as Error).message };
+    if (msg.toLowerCase().includes("duplicate")) {
+      return { success: false, error: "A category with a matching name/slug already exists." };
+    }
+    return { success: false, error: msg };
   }
 }
 
@@ -1993,16 +3251,29 @@ export async function updateCategoryInDb(
 ): Promise<boolean> {
   try {
     const rawImg = data.image?.trim();
-    const image = rawImg && rawImg.length <= 500 ? rawImg : null;
-    const res = await query<ResultSetHeader>(
-      `UPDATE categories
-       SET name = ?,
-           image = COALESCE(?, image),
-           commission_rate = COALESCE(?, commission_rate),
-           display_order = COALESCE(?, display_order)
-       WHERE id = ?`,
-      [data.name.trim(), image, data.commissionRate ?? null, data.displayOrder ?? null, id],
-    );
+    const image = rawImg && rawImg.length <= 350_000 ? rawImg : null;
+    const runUpdate = () =>
+      query<ResultSetHeader>(
+        `UPDATE categories
+         SET name = ?,
+             image = COALESCE(?, image),
+             commission_rate = COALESCE(?, commission_rate),
+             display_order = COALESCE(?, display_order)
+         WHERE id = ?`,
+        [data.name.trim(), image, data.commissionRate ?? null, data.displayOrder ?? null, id],
+      );
+
+    let res: ResultSetHeader;
+    try {
+      res = await runUpdate();
+    } catch (updateErr) {
+      if (isDataTooLongError(updateErr)) {
+        await query<ResultSetHeader>(`ALTER TABLE categories MODIFY COLUMN image MEDIUMTEXT`);
+        res = await runUpdate();
+      } else {
+        throw updateErr;
+      }
+    }
     return res.affectedRows > 0;
   } catch (error) {
     console.error("[MySQL] updateCategoryInDb error:", error);
@@ -2030,5 +3301,276 @@ export async function deleteCategoryInDb(id: string): Promise<{ success: boolean
     }
     console.error("[MySQL] deleteCategoryInDb error:", error);
     return { success: false, error: msg };
+  }
+}
+
+async function ensureVendorOtpTable(): Promise<void> {
+  await query<ResultSetHeader>(`
+    CREATE TABLE IF NOT EXISTS vendor_password_otps (
+      vendor_id VARCHAR(64) PRIMARY KEY,
+      email VARCHAR(255) NOT NULL,
+      otp_code VARCHAR(10) NOT NULL,
+      expires_at DATETIME NOT NULL,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )
+  `);
+}
+
+/**
+ * Generate and email a 6-digit OTP to the vendor's registered email for password reset.
+ */
+export async function sendVendorPasswordOtpInDb(
+  vendorId: string,
+  emailHint?: string,
+): Promise<{
+  success: boolean;
+  email?: string;
+  emailSent?: boolean;
+  emailNote?: string;
+  message?: string;
+}> {
+  try {
+    await ensureVendorOtpTable();
+    const vRows = await query<RowDataPacket[]>(
+      `SELECT v.name, u.email
+       FROM vendors v
+       LEFT JOIN users u ON v.user_id = u.id
+       WHERE v.id = ?
+       LIMIT 1`,
+      [vendorId],
+    );
+    let email = vRows[0]?.["email"] ? String(vRows[0]["email"]).trim() : "";
+    const storeName = vRows[0]?.["name"] ? String(vRows[0]["name"]) : vendorId;
+
+    if (!email && storeName) {
+      const saRows = await query<RowDataPacket[]>(
+        `SELECT email FROM seller_applications
+         WHERE LOWER(store_name) = LOWER(?)
+         ORDER BY submitted_at DESC
+         LIMIT 1`,
+        [storeName],
+      ).catch(() => [] as RowDataPacket[]);
+      email = saRows[0]?.["email"] ? String(saRows[0]["email"]).trim() : "";
+    }
+    if (!email && emailHint?.trim()) {
+      email = emailHint.trim();
+    }
+    if (!email) {
+      return { success: false, message: "No registered email found for this vendor account." };
+    }
+
+    const otpCode = String(Math.floor(100000 + Math.random() * 900000));
+    await query<ResultSetHeader>(
+      `INSERT INTO vendor_password_otps (vendor_id, email, otp_code, expires_at)
+       VALUES (?, ?, ?, DATE_ADD(NOW(), INTERVAL 10 MINUTE))
+       ON DUPLICATE KEY UPDATE
+         email = VALUES(email),
+         otp_code = VALUES(otp_code),
+         expires_at = VALUES(expires_at)`,
+      [vendorId, email, otpCode],
+    );
+
+    const mail = await sendTransactionalEmail({
+      to: email,
+      subject: `Password Reset OTP: ${otpCode} — Gujju ni Dukan`,
+      html: `
+        <div style="font-family:Arial,sans-serif;max-width:520px;margin:0 auto;padding:24px;border:1px solid #e7dfd1;border-radius:16px;">
+          <h2 style="color:#171e35;margin-top:0;">Seller Password Reset OTP</h2>
+          <p style="color:#444;">Hi <strong>${storeName}</strong>, use the following 6-digit OTP to reset your seller account password. This code is valid for 10 minutes.</p>
+          <div style="background:#faf6ef;border:1px solid #d4a34e;border-radius:12px;padding:18px;text-align:center;margin:20px 0;">
+            <span style="font-size:28px;font-weight:bold;letter-spacing:6px;color:#171e35;font-family:monospace;">${otpCode}</span>
+          </div>
+          <p style="color:#666;font-size:12px;">If you did not request this reset, you can safely ignore this email.</p>
+        </div>
+      `,
+    });
+
+    return {
+      success: true,
+      email,
+      emailSent: mail.sent,
+      emailNote: mail.note,
+    };
+  } catch (error) {
+    console.error("[MySQL] sendVendorPasswordOtpInDb error:", error);
+    return { success: false, message: "Could not send OTP right now." };
+  }
+}
+
+/**
+ * Verify OTP for a vendor and update their user password hash in MySQL.
+ */
+export async function resetVendorPasswordWithOtpInDb(
+  vendorId: string,
+  otp: string,
+  newPassword: string,
+): Promise<{ success: boolean; message: string }> {
+  try {
+    await ensureVendorOtpTable();
+    const rows = await query<RowDataPacket[]>(
+      `SELECT email, otp_code, expires_at, (expires_at < NOW()) AS is_expired
+       FROM vendor_password_otps
+       WHERE vendor_id = ?
+       LIMIT 1`,
+      [vendorId],
+    );
+    const row = rows[0];
+    if (!row || String(row["otp_code"]).trim() !== otp.trim()) {
+      return { success: false, message: "Invalid OTP. Please check the code sent to your email." };
+    }
+    if (Number(row["is_expired"]) === 1) {
+      return { success: false, message: "OTP has expired. Please request a new OTP." };
+    }
+
+    const email = String(row["email"] || "").trim();
+    const passwordHash = await bcrypt.hash(newPassword, 10);
+
+    const res = await query<ResultSetHeader>(
+      `UPDATE users
+       SET password_hash = ?
+       WHERE LOWER(email) = LOWER(?)
+          OR id = (SELECT user_id FROM vendors WHERE id = ? LIMIT 1)`,
+      [passwordHash, email, vendorId],
+    );
+
+    if (res.affectedRows === 0) {
+      return { success: false, message: "Seller login account not found for this email." };
+    }
+
+    await query<ResultSetHeader>(`DELETE FROM vendor_password_otps WHERE vendor_id = ?`, [
+      vendorId,
+    ]);
+
+    return { success: true, message: "Password updated successfully!" };
+  } catch (error) {
+    console.error("[MySQL] resetVendorPasswordWithOtpInDb error:", error);
+    return { success: false, message: "Could not reset password." };
+  }
+}
+
+/**
+ * Update a vendor's business, KYC, pickup address, and bank payout details in MySQL
+ * so changes immediately reflect in both the Vendor Dashboard and Admin Console (Vendors & Payouts).
+ */
+export async function updateVendorRegistrationDetailsInDb(
+  vendorId: string,
+  data: VendorBankAndContactDetails,
+): Promise<{ success: boolean; bankDetails?: VendorBankAndContactDetails; message?: string }> {
+  try {
+    await ensureSellerAppDetailsColumn();
+    const vRows = await query<RowDataPacket[]>(
+      `SELECT v.id, v.name, v.user_id, u.email AS user_email
+       FROM vendors v
+       LEFT JOIN users u ON v.user_id = u.id
+       WHERE v.id = ?
+       LIMIT 1`,
+      [vendorId],
+    );
+    const vr = vRows[0];
+    const currentName = vr?.["name"] ? String(vr["name"]) : data.storeName;
+    const userEmail = vr?.["user_email"] ? String(vr["user_email"]) : null;
+    const userId = vr?.["user_id"] ? String(vr["user_id"]) : null;
+
+    const cleanStoreName = data.storeName.trim() || currentName;
+    const cleanOwner = (data.ownerName || "").trim();
+    const cleanEmail = (data.email || userEmail || "").trim();
+    const cleanCity = (data.city || "").trim() || "Ahmedabad";
+
+    const detailsObj: SellerApplicationDetails = {
+      phone: data.phone?.trim() || undefined,
+      businessType: data.businessType?.trim() || undefined,
+      gstin: data.gstin?.trim().toUpperCase() || undefined,
+      pan: data.pan?.trim().toUpperCase() || undefined,
+      address: data.address?.trim() || undefined,
+      city: cleanCity,
+      state: data.state?.trim() || undefined,
+      pincode: data.pincode?.trim() || undefined,
+      website: data.website?.trim() || undefined,
+      accountHolder: data.accountHolder?.trim() || undefined,
+      bankName: data.bankName?.trim() || undefined,
+      accountNumber: data.accountNumber?.trim() || undefined,
+      ifsc: data.ifsc?.trim().toUpperCase() || undefined,
+    };
+    const detailsJson = JSON.stringify(detailsObj);
+
+    const saRows = await query<RowDataPacket[]>(
+      `SELECT id FROM seller_applications
+       WHERE LOWER(store_name) = LOWER(?)
+          OR LOWER(store_name) = LOWER(?)
+          OR (? IS NOT NULL AND LOWER(email) = LOWER(?))
+       ORDER BY submitted_at DESC
+       LIMIT 1`,
+      [currentName, cleanStoreName, cleanEmail || null, cleanEmail || null],
+    ).catch(() => [] as RowDataPacket[]);
+
+    if (saRows[0]?.["id"]) {
+      await query<ResultSetHeader>(
+        `UPDATE seller_applications
+         SET store_name = ?,
+             owner_name = ?,
+             email = ?,
+             primary_category = COALESCE(?, primary_category),
+             details_json = ?
+         WHERE id = ?`,
+        [
+          cleanStoreName,
+          cleanOwner || cleanStoreName,
+          cleanEmail,
+          detailsObj.businessType || null,
+          detailsJson,
+          Number(saRows[0]["id"]),
+        ],
+      );
+    } else {
+      await query<ResultSetHeader>(
+        `INSERT INTO seller_applications (store_name, owner_name, email, primary_category, status, details_json)
+         VALUES (?, ?, ?, ?, 'Approved', ?)`,
+        [
+          cleanStoreName,
+          cleanOwner || cleanStoreName,
+          cleanEmail,
+          detailsObj.businessType || "General",
+          detailsJson,
+        ],
+      );
+    }
+
+    if (vr) {
+      await query<ResultSetHeader>(
+        `UPDATE vendors SET name = ?, city = ? WHERE id = ?`,
+        [cleanStoreName, cleanCity, vendorId],
+      ).catch(() => {});
+    }
+    if (userId) {
+      await query<ResultSetHeader>(
+        `UPDATE users SET full_name = COALESCE(NULLIF(?, ''), full_name), phone = COALESCE(NULLIF(?, ''), phone) WHERE id = ?`,
+        [cleanOwner, detailsObj.phone || "", userId],
+      ).catch(() => {});
+    }
+
+    return {
+      success: true,
+      bankDetails: {
+        storeName: cleanStoreName,
+        ownerName: cleanOwner,
+        email: cleanEmail,
+        phone: detailsObj.phone,
+        city: cleanCity,
+        address: detailsObj.address,
+        state: detailsObj.state,
+        pincode: detailsObj.pincode,
+        website: detailsObj.website,
+        businessType: detailsObj.businessType,
+        gstin: detailsObj.gstin,
+        pan: detailsObj.pan,
+        accountHolder: detailsObj.accountHolder,
+        bankName: detailsObj.bankName,
+        accountNumber: detailsObj.accountNumber,
+        ifsc: detailsObj.ifsc,
+      },
+    };
+  } catch (error) {
+    console.error("[MySQL] updateVendorRegistrationDetailsInDb error:", error);
+    return { success: false, message: "Could not save seller & bank details." };
   }
 }

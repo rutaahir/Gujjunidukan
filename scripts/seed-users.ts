@@ -1,13 +1,16 @@
 import bcrypt from 'bcryptjs';
+import dotenv from 'dotenv';
 import mysql from 'mysql2/promise';
+
+dotenv.config();
 
 async function seedUsers() {
   const conn = await mysql.createConnection({
-    host: '127.0.0.1',
-    port: 3307,
-    user: 'root',
-    password: '',
-    database: 'nexora_marketplace',
+    host: process.env['MYSQL_HOST'] || '127.0.0.1',
+    port: Number(process.env['MYSQL_PORT']) || 3306,
+    user: process.env['MYSQL_USER'] || 'root',
+    password: process.env['MYSQL_PASSWORD'] || '',
+    database: process.env['MYSQL_DATABASE'] || 'nexora_marketplace',
   });
 
   const hash1 = await bcrypt.hash('password123', 10);

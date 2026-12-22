@@ -135,7 +135,7 @@ export function Footer() {
               rel="noopener noreferrer"
               className="font-semibold uppercase text-gold-soft underline-offset-2 transition hover:underline"
             >
-              TECHNOADVISER.COM
+              TECHNOADVISER
             </a>
           </p>
         </div>

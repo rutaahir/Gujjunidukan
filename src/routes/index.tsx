@@ -43,7 +43,6 @@ function Index() {
       <Campaigns />
       <BestSellers />
       <FlashDeals />
-      <LuxuryRibbon />
       <Recent />
     </div>
   );
@@ -594,7 +593,7 @@ function BestSellers() {
   const list = [...catalogProducts]
     .filter((p) => p.stock > 0)
     .sort((a, b) => b.rating - a.rating)
-    .slice(0, 10);
+    .slice(0, 12);
 
   const scrollByPage = (dir: -1 | 1, manual = false) => {
     const el = rail.current;
@@ -690,7 +689,7 @@ function BestSellers() {
           {list.map((p, i) => (
             <div
               key={p.id}
-              className="w-[calc((100%-12px)/2)] shrink-0 snap-start sm:w-[calc((100%-32px)/3)] lg:w-[calc((100%-60px)/4)] xl:w-[calc((100%-80px)/5)]"
+              className="w-[calc((100%-12px)/2)] shrink-0 snap-start sm:w-[calc((100%-32px)/3)] lg:w-[calc((100%-60px)/4)] xl:w-[calc((100%-100px)/6)]"
             >
               <ProductCard product={p} index={i} />
             </div>
@@ -725,7 +724,7 @@ function FlashDeals() {
     curated.length > 0
       ? curated
       : [...inStock].sort((a, b) => a.price / a.mrp - b.price / b.mrp)
-  ).slice(0, Math.max(1, flashSale.maxProducts || 4));
+  ).slice(0, Math.max(1, flashSale.maxProducts || 5));
 
   if (deals.length === 0) return null;
 
@@ -744,7 +743,7 @@ function FlashDeals() {
 
   return (
     <section className="mt-14 w-full px-4 md:mt-20 md:px-8">
-      <div className="grid items-center gap-5 rounded-3xl bg-pearl-gradient p-4 shadow-luxe ring-1 ring-border sm:p-6 lg:grid-cols-[290px_1fr] lg:gap-7 lg:rounded-[2rem] lg:p-7">
+      <div className="grid items-center gap-5 rounded-3xl bg-pearl-gradient p-4 shadow-luxe ring-1 ring-border sm:p-6 lg:grid-cols-[260px_1fr] lg:gap-6 lg:rounded-[2rem] lg:p-6">
         <Reveal className="flex flex-col justify-center">
           <div className="flex flex-wrap items-center justify-between gap-2 lg:block">
             <div>
@@ -798,37 +797,13 @@ function FlashDeals() {
             {flashSale.ctaText || "Shop all deals"} <ArrowRight className="h-4 w-4" />
           </Link>
         </Reveal>
-        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-3 xl:grid-cols-5">
           {deals.map((p, i) => (
             <ProductCard key={p.id} product={p} index={i} />
           ))}
         </div>
       </div>
     </section>
-  );
-}
-
-function LuxuryRibbon() {
-  const phrases = [
-    "CURATED ATELIERS",
-    "VERIFIED ARTISANS",
-    "EXPRESS INSURED DELIVERY",
-    "30-DAY ASSURANCE",
-    "HANDCRAFTED LUXURY",
-    "GUJJU NI DUKAN ORIGINALS",
-  ];
-  const repeated = [...phrases, ...phrases, ...phrases, ...phrases];
-  return (
-    <div className="mt-16 overflow-hidden border-y border-[#c88e5a]/25 bg-gradient-to-r from-[#f8efe3] via-[#f3e4d0] to-[#f8efe3] py-3.5 md:mt-20">
-      <div className="flex w-max animate-marquee-trust items-center gap-8 text-[11px] font-semibold tracking-[0.28em] text-[#6d3b1c]">
-        {repeated.map((text, idx) => (
-          <span key={idx} className="flex items-center gap-8 whitespace-nowrap">
-            <span>{text}</span>
-            <Sparkles className="h-3.5 w-3.5 text-[#c88e5a]" />
-          </span>
-        ))}
-      </div>
-    </div>
   );
 }
 

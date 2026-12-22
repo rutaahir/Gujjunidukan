@@ -71,8 +71,13 @@ function Account() {
   const { tab = "profile" } = Route.useSearch();
   const navigate = Route.useNavigate();
   const localOrders = useStore((s) => s.orders);
-  const [dbOrders, setDbOrders] = useState<typeof localOrders>([]);
-  const orders = dbOrders.length > 0 ? dbOrders : localOrders;
+  type AccountOrder = (typeof localOrders)[number] & {
+    courierName?: string | null;
+    trackingNumber?: string | null;
+    trackingUrl?: string | null;
+  };
+  const [dbOrders, setDbOrders] = useState<AccountOrder[]>([]);
+  const orders: AccountOrder[] = dbOrders.length > 0 ? dbOrders : localOrders;
   const catalogProducts = useStore((s) => s.catalogProducts);
   const findProduct = (id: string) => catalogProducts.find((p) => p.id === id);
   const wishlist = useStore((s) => s.wishlist);
@@ -112,26 +117,32 @@ function Account() {
         phone: user.phone || "",
       });
       fetchAddresses(user.id);
-      getUserOrdersFn({ data: user.id })
-        .then((list) => {
-          if (Array.isArray(list) && list.length > 0) {
-            setDbOrders(
-              list.map((o) => ({
-                id: o.id,
-                date: o.date,
-                items: o.items.map((it) => ({
-                  id: it.id,
-                  qty: it.qty,
-                  ...(it.variant ? { variant: it.variant } : {}),
+      const refreshOrders = () => {
+        getUserOrdersFn({ data: user.id })
+          .then((list) => {
+            if (Array.isArray(list) && list.length > 0) {
+              setDbOrders(
+                list.map((o) => ({
+                  id: o.id,
+                  date: o.date,
+                  items: o.items.map((it) => ({
+                    id: it.id,
+                    qty: it.qty,
+                    ...(it.variant ? { variant: it.variant } : {}),
+                  })),
+                  total: o.total,
+                  status: o.status as AccountOrder["status"],
+                  address: o.address,
+                  courierName: o.courierName ?? null,
+                  trackingNumber: o.trackingNumber ?? null,
+                  trackingUrl: o.trackingUrl ?? null,
                 })),
-                total: o.total,
-                status: o.status === "Cancelled" ? "Processing" : o.status,
-                address: o.address,
-              })),
-            );
-          }
-        })
-        .catch(() => {});
+              );
+            }
+          })
+          .catch(() => {});
+      };
+      refreshOrders();
       getUserWishlistFn({ data: user.id })
         .then((ids) => {
           if (Array.isArray(ids) && ids.length > 0) {
@@ -290,7 +301,7 @@ function Account() {
         <div className="w-full rounded-[2rem] border border-border bg-card p-10 shadow-luxe">
           <h1 className="font-display text-3xl">Sign in to your account</h1>
           <p className="mt-2 text-sm text-muted-foreground">
-            View your orders, saved addresses, wishlist, and loyalty points.
+            View your orders, saved addresses, and wishlist.
           </p>
           <button
             onClick={() => setAuthModalOpen(true)}
@@ -312,7 +323,7 @@ function Account() {
         </div>
         <div>
           <p className="text-xs uppercase tracking-widest text-gold-soft">
-            Gujju ni Dukan {user?.tier || "Gold"} Member {user?.role ? `(${user.role})` : ""}
+            Gujju ni Dukan Member {user?.role ? `(${user.role})` : ""}
           </p>
           <h1 className="font-display text-4xl">
             Hello, {profile.name ? profile.name.split(" ")[0] : "Customer"}
@@ -324,7 +335,6 @@ function Account() {
             {[
               [orders.length, "Orders"],
               [wishlist.length, "Wishlist"],
-              [user?.points || 1250, "Points"],
             ].map(([n, l]) => (
               <div key={l} className="text-center">
                 <p className="font-display text-3xl text-gold-soft">{n}</p>
@@ -476,28 +486,59 @@ function Account() {
                             Order Cancelled
                           </div>
                         ) : (
-                          <div className="mt-6 grid grid-cols-4 gap-2">
-                            {statuses.map((s, i) => (
-                              <div key={s}>
-                                <motion.div
-                                  initial={{ scaleX: 0 }}
-                                  animate={{ scaleX: i <= idx ? 1 : 0 }}
-                                  transition={{ delay: i * 0.2 }}
-                                  style={{ originX: 0 }}
-                                  className="h-1.5 rounded-full bg-gold"
-                                />
-                                <div className="-mt-1.5 h-1.5 rounded-full bg-muted" />
-                                <p
-                                  className={cn(
-                                    "mt-2 text-xs",
-                                    i <= idx ? "font-semibold text-foreground" : "text-muted-foreground",
+                          <>
+                            <div className="mt-6 grid grid-cols-4 gap-2">
+                              {statuses.map((s, i) => (
+                                <div key={s}>
+                                  <motion.div
+                                    initial={{ scaleX: 0 }}
+                                    animate={{ scaleX: i <= idx ? 1 : 0 }}
+                                    transition={{ delay: i * 0.2 }}
+                                    style={{ originX: 0 }}
+                                    className="h-1.5 rounded-full bg-gold"
+                                  />
+                                  <div className="-mt-1.5 h-1.5 rounded-full bg-muted" />
+                                  <p
+                                    className={cn(
+                                      "mt-2 text-xs",
+                                      i <= idx ? "font-semibold text-foreground" : "text-muted-foreground",
+                                    )}
+                                  >
+                                    {s}
+                                  </p>
+                                </div>
+                              ))}
+                            </div>
+                            {(o.courierName || o.trackingNumber || o.trackingUrl) && (
+                              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-gold/30 bg-[#faf6ef] px-4 py-3 text-xs">
+                                <div className="space-y-0.5">
+                                  {o.courierName && (
+                                    <p className="font-semibold text-navy">
+                                      Courier: {o.courierName}
+                                    </p>
                                   )}
-                                >
-                                  {s}
-                                </p>
+                                  {o.trackingNumber && (
+                                    <p className="text-muted-foreground">
+                                      Tracking / Order No:{" "}
+                                      <span className="font-mono font-semibold text-foreground">
+                                        {o.trackingNumber}
+                                      </span>
+                                    </p>
+                                  )}
+                                </div>
+                                {o.trackingUrl && (
+                                  <a
+                                    href={o.trackingUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1.5 rounded-full bg-navy px-4 py-2 text-xs font-semibold text-pearl transition hover:bg-navy-soft"
+                                  >
+                                    Track Shipment →
+                                  </a>
+                                )}
                               </div>
-                            ))}
-                          </div>
+                            )}
+                          </>
                         )}
                       </div>
                     );

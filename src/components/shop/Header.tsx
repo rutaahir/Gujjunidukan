@@ -16,7 +16,7 @@ import {
   LayoutGrid,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { categories, products, inr } from "@/lib/data";
+import { inr } from "@/lib/data";
 import { resolveCategoryImg, resolveImg } from "@/lib/images";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
@@ -45,7 +45,7 @@ export function Logo({ light = false }: { light?: boolean }) {
         <img
           src="/logo.png"
           alt="Gujju ni Dukan"
-          className="h-12 w-auto max-w-[210px] object-contain"
+          className="h-10 w-auto max-w-[180px] object-contain sm:h-11 sm:max-w-[200px]"
         />
       </div>
     </Link>
@@ -129,19 +129,24 @@ export function Header() {
         className={cn(
           "fixed inset-x-0 top-0 z-50 transition-all duration-300",
           scrolled
-            ? "border-b border-border/60 bg-background/95 shadow-sm backdrop-blur-md"
-            : "border-b border-border/20 bg-background/85 backdrop-blur-sm",
+            ? "border-b border-[#c88e5a]/25 bg-[#fbf7f0]/95 shadow-[0_6px_24px_-10px_rgba(82,42,19,0.14)] backdrop-blur-xl"
+            : "border-b border-[#c88e5a]/15 bg-[#fbf7f0]/88 backdrop-blur-md",
         )}
       >
-        <div className="w-full px-4 md:px-8">
+        <div className="w-full px-4 md:px-6 xl:px-8">
           <div
             className={cn(
-              "relative z-30 flex items-center gap-3 transition-all duration-300",
-              scrolled ? "py-2" : "py-3.5",
+              "relative z-30 flex items-center gap-2.5 transition-all duration-300 lg:gap-4",
+              scrolled ? "py-2" : "py-3",
             )}
           >
-            <button className="xl:hidden" onClick={() => setMobile(true)} aria-label="Menu">
-              <Menu />
+            <button
+              type="button"
+              className="grid h-10 w-10 place-items-center rounded-full text-[#522a13] transition hover:bg-[#f3e6d3]/60 xl:hidden"
+              onClick={() => setMobile(true)}
+              aria-label="Menu"
+            >
+              <Menu className="h-5 w-5" />
             </button>
             <Logo />
             <div className="flex-1 xl:hidden" />
@@ -153,20 +158,20 @@ export function Header() {
                 e.preventDefault();
                 submit();
               }}
-              className="relative hidden w-56 md:block lg:w-64"
+              className="relative hidden w-48 md:block xl:w-52 2xl:w-64"
             >
-              <Search className="absolute left-3.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#8b5428]/70" />
               <input
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
                 onFocus={() => setFocus(true)}
                 onBlur={() => setTimeout(() => setFocus(false), 180)}
                 placeholder="Search products..."
-                className="w-full rounded-full border border-border bg-card/90 py-2 pl-9 pr-10 text-xs shadow-sm outline-none transition focus:border-gold focus:ring-2 focus:ring-gold/15"
+                className="h-10 w-full rounded-full border border-[#c88e5a]/25 bg-[#fffcf7]/92 pl-9 pr-11 text-xs text-[#3d2210] placeholder:text-[#7c5c43]/70 shadow-[0_2px_10px_-4px_rgba(82,42,19,0.08)] outline-none transition focus:border-[#c88e5a] focus:ring-2 focus:ring-[#c88e5a]/20"
               />
               <button
                 aria-label="Search"
-                className="absolute right-1 top-1/2 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-full bg-navy text-pearl transition hover:scale-105"
+                className="absolute right-1 top-1/2 grid h-8 w-8 -translate-y-1/2 place-items-center rounded-full bg-navy text-pearl shadow-xs transition hover:scale-105 hover:bg-[#232d4f]"
               >
                 <Search className="h-3.5 w-3.5" />
               </button>
@@ -243,14 +248,15 @@ export function Header() {
               </AnimatePresence>
             </form>
 
-            <div className="flex items-center gap-2 md:gap-3">
+            <div className="flex items-center gap-1.5 md:gap-2">
               <div className="relative hidden md:block">
                 <button
                   onClick={() => setLocOpen((o) => !o)}
-                  className="flex items-center gap-1.5 rounded-full border border-border bg-card/90 px-3 py-1.5 text-xs font-semibold shadow-sm transition hover:border-gold"
+                  className="flex h-10 items-center gap-1.5 rounded-full border border-[#c88e5a]/25 bg-[#fffcf7]/92 px-3.5 text-xs font-semibold text-[#522a13] shadow-[0_2px_10px_-4px_rgba(82,42,19,0.08)] transition hover:border-[#c88e5a] hover:bg-[#faf2e6]/70"
                 >
-                  <MapPin className="h-3.5 w-3.5 text-gold-deep" /> {location}{" "}
-                  <ChevronDown className="h-3.5 w-3.5" />
+                  <MapPin className="h-3.5 w-3.5 text-[#b5733b]" />
+                  <span>{location}</span>
+                  <ChevronDown className="h-3.5 w-3.5 opacity-65" />
                 </button>
                 <AnimatePresence>
                   {locOpen && (
@@ -287,18 +293,18 @@ export function Header() {
                 to="/account"
                 search={{ tab: "wishlist" }}
                 aria-label="Wishlist"
-                className="relative p-1.5 transition hover:text-gold-deep"
+                className="relative grid h-10 w-10 place-items-center rounded-full border border-transparent text-[#522a13] transition hover:border-[#c88e5a]/25 hover:bg-[#faf2e6]/75 hover:text-[#8b5428]"
               >
-                <Heart className="h-5 w-5" />
+                <Heart className="h-[18px] w-[18px]" />
                 {wishCount > 0 && <Badge n={wishCount} />}
               </Link>
               <button
                 data-cart-target="desktop"
                 onClick={() => useStore.getState().setCartOpen(true)}
                 aria-label="Cart"
-                className="relative p-1.5 transition hover:text-gold-deep"
+                className="relative grid h-10 w-10 place-items-center rounded-full border border-transparent text-[#522a13] transition hover:border-[#c88e5a]/25 hover:bg-[#faf2e6]/75 hover:text-[#8b5428]"
               >
-                <ShoppingCart className="h-5 w-5" />
+                <ShoppingCart className="h-[18px] w-[18px]" />
                 {cartCount > 0 && <Badge n={cartCount} />}
               </button>
 
@@ -309,7 +315,7 @@ export function Header() {
                     onClick={() => setAccountMenuOpen((prev) => !prev)}
                     aria-label="Account menu"
                     title={user.fullName}
-                    className="grid h-10 w-10 place-items-center rounded-full bg-gold-gradient text-sm font-bold text-navy shadow-sm ring-1 ring-gold/40 transition hover:scale-105"
+                    className="ml-0.5 grid h-10 w-10 place-items-center rounded-full bg-gold-gradient text-sm font-bold text-navy shadow-sm ring-2 ring-[#c88e5a]/35 transition hover:scale-105"
                   >
                     {user.fullName[0]?.toUpperCase() || "U"}
                   </button>
@@ -377,9 +383,9 @@ export function Header() {
                   onClick={() => setAuthModalOpen(true)}
                   aria-label="Sign In"
                   title="Sign In"
-                  className="grid h-10 w-10 place-items-center rounded-full border border-border bg-card/90 text-foreground shadow-sm transition hover:border-gold hover:text-gold-deep"
+                  className="ml-0.5 grid h-10 w-10 place-items-center rounded-full border border-[#c88e5a]/30 bg-[#fffcf7]/92 text-[#522a13] shadow-xs transition hover:border-[#c88e5a] hover:bg-[#faf2e6]"
                 >
-                  <User className="h-4 w-4" />
+                  <User className="h-[18px] w-[18px]" />
                 </button>
               )}
             </div>
@@ -426,7 +432,7 @@ export function Header() {
                 />
               </form>
               <div className="mt-6 grid grid-cols-2 gap-3">
-                {categories.map((c) => (
+                {catalogCategories.map((c) => (
                   <Link
                     key={c.id}
                     to="/shop"
@@ -435,7 +441,7 @@ export function Header() {
                   >
                     <img
                       src={resolveCategoryImg(c.id, c.image)}
-                      alt=""
+                      alt={c.name}
                       className="mx-auto mb-2 h-14 w-14 rounded-xl bg-pearl-gradient object-contain p-1 mix-blend-multiply"
                     />
                     {c.name}
@@ -468,19 +474,31 @@ export function Header() {
         )}
       </AnimatePresence>
 
-      <nav className="fixed inset-x-3 bottom-3 z-50 flex justify-around rounded-full border border-border bg-card/95 py-2 shadow-luxe backdrop-blur md:hidden">
-        <Link to="/" className="flex flex-col items-center text-[10px]">
+      <nav className="fixed inset-x-3 bottom-3 z-50 flex justify-around rounded-full border border-[#c88e5a]/25 bg-[#fffcf7]/95 py-2 shadow-luxe backdrop-blur-md md:hidden">
+        <Link
+          to="/"
+          className={cn(
+            "flex flex-col items-center text-[10px] transition-colors",
+            path === "/" ? "font-semibold text-[#8b5428]" : "text-[#522a13]/75",
+          )}
+        >
           <Home className="h-5 w-5" />
           Home
         </Link>
-        <Link to="/shop" className="flex flex-col items-center text-[10px]">
+        <Link
+          to="/shop"
+          className={cn(
+            "flex flex-col items-center text-[10px] transition-colors",
+            path === "/shop" ? "font-semibold text-[#8b5428]" : "text-[#522a13]/75",
+          )}
+        >
           <LayoutGrid className="h-5 w-5" />
           Shop
         </Link>
         <Link
           to="/account"
           search={{ tab: "wishlist" }}
-          className="flex flex-col items-center text-[10px]"
+          className="flex flex-col items-center text-[10px] text-[#522a13]/75 transition-colors"
         >
           <Heart className="h-5 w-5" />
           Wishlist
@@ -488,20 +506,26 @@ export function Header() {
         <button
           data-cart-target="mobile"
           onClick={() => useStore.getState().setCartOpen(true)}
-          className="relative flex flex-col items-center text-[10px]"
+          className="relative flex flex-col items-center text-[10px] text-[#522a13]/75 transition-colors"
         >
           <ShoppingCart className="h-5 w-5" />
           Bag{cartCount > 0 && <Badge n={cartCount} />}
         </button>
         {user ? (
-          <Link to="/account" className="flex flex-col items-center text-[10px]">
+          <Link
+            to="/account"
+            className={cn(
+              "flex flex-col items-center text-[10px] transition-colors",
+              path === "/account" ? "font-semibold text-[#8b5428]" : "text-[#522a13]/75",
+            )}
+          >
             <User className="h-5 w-5 text-gold-deep" />
             Me
           </Link>
         ) : (
           <button
             onClick={() => setAuthModalOpen(true)}
-            className="flex flex-col items-center text-[10px]"
+            className="flex flex-col items-center text-[10px] text-[#522a13]/75"
           >
             <User className="h-5 w-5" />
             Sign In
@@ -519,7 +543,7 @@ function Badge({ n }: { n: number }) {
       initial={{ scale: 0.3 }}
       animate={{ scale: 1 }}
       transition={{ type: "spring", stiffness: 500, damping: 14 }}
-      className="absolute -right-1 -top-1 grid h-5 min-w-5 place-items-center rounded-full bg-gold-gradient px-1 text-[10px] font-bold text-gold-foreground"
+      className="absolute -right-0.5 -top-0.5 grid h-[18px] min-w-[18px] place-items-center rounded-full bg-gold-gradient px-1 text-[10px] font-bold text-gold-foreground ring-2 ring-[#fbf7f0]"
     >
       {n}
     </motion.span>

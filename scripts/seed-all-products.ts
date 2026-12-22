@@ -21,7 +21,7 @@ async function seedProducts() {
       await conn.query(
         `INSERT INTO categories (id, name, slug, image, commission_rate, display_order)
          VALUES (?, ?, ?, ?, 10.00, 0)
-         ON DUPLICATE KEY UPDATE name = VALUES(name), image = VALUES(image)`,
+         ON DUPLICATE KEY UPDATE id = VALUES(id)`,
         [c.id, c.name, c.id, c.image],
       );
     }
@@ -73,7 +73,8 @@ async function seedProducts() {
         ],
       );
 
-      // Product Image
+      // Product Image (idempotent)
+      await conn.query(`DELETE FROM product_images WHERE product_id = ?`, [p.id]);
       await conn.query(
         `INSERT INTO product_images (product_id, url, display_order)
          VALUES (?, ?, 0)`,
@@ -89,9 +90,9 @@ async function seedProducts() {
           const skuCode = `${p.id}-${color}-${size}`.toUpperCase().replace(/\s+/g, "");
           const skuId = `sku_${skuCode.toLowerCase()}`;
           await conn.query(
-            `INSERT INTO product_skus (id, product_id, sku_code, color, size, price, mrp, stock_quantity, status)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Active')
-             ON DUPLICATE KEY UPDATE price = VALUES(price), stock_quantity = VALUES(stock_quantity)`,
+            `INSERT INTO product_skus (id, product_id, sku_code, color, size, price, mrp, stock_quantity, image, status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active')
+             ON DUPLICATE KEY UPDATE price = VALUES(price), stock_quantity = VALUES(stock_quantity), image = VALUES(image)`,
             [
               skuId,
               p.id,
@@ -101,6 +102,7 @@ async function seedProducts() {
               p.price,
               p.mrp,
               p.stock,
+              p.image,
             ],
           );
         }

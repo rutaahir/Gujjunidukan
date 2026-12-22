@@ -1,11 +1,21 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { motion } from "framer-motion";
-import { Check, Globe, Percent, Wallet } from "lucide-react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  Building2,
+  Check,
+  FileText,
+  Landmark,
+  MapPin,
+  ShieldCheck,
+} from "lucide-react";
 import { useState } from "react";
+import { toast } from "sonner";
 import { img } from "@/lib/images";
-import { useStore } from "@/lib/store";
 import { Reveal } from "@/components/shop/bits";
 import { submitSellerAppFn } from "@/lib/api";
+import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/seller")({
   head: () => ({
@@ -13,10 +23,10 @@ export const Route = createFileRoute("/seller")({
       { title: "Become a Seller — Gujju ni Dukan" },
       {
         name: "description",
-        content: "Open your premium store on Gujju ni Dukan and reach millions of customers worldwide.",
+        content: "Register your business and launch your store on Gujju ni Dukan.",
       },
       { property: "og:title", content: "Become a Seller — Gujju ni Dukan" },
-      { property: "og:description", content: "Sell on Gujju ni Dukan's global marketplace." },
+      { property: "og:description", content: "Sell on Gujju ni Dukan marketplace." },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
     ],
@@ -24,128 +34,631 @@ export const Route = createFileRoute("/seller")({
   component: Seller,
 });
 
+const BUSINESS_TYPES = [
+  "Individual / Proprietorship",
+  "Partnership / LLP",
+  "Private Limited Company",
+  "Manufacturer / Brand Owner",
+  "Wholesaler / Distributor",
+] as const;
+
+const INDIAN_STATES = [
+  "Gujarat",
+  "Maharashtra",
+  "Rajasthan",
+  "Delhi",
+  "Karnataka",
+  "Tamil Nadu",
+  "Telangana",
+  "Uttar Pradesh",
+  "Madhya Pradesh",
+  "West Bengal",
+  "Punjab",
+  "Haryana",
+  "Kerala",
+  "Andhra Pradesh",
+  "Bihar",
+  "Odisha",
+  "Other",
+] as const;
+
 function Seller() {
-  const rate = useStore((s) => s.commission.defaultRate);
-  const [form, setForm] = useState({ store: "", owner: "", email: "", category: "Fashion" });
+  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [submitting, setSubmitting] = useState(false);
   const [sent, setSent] = useState(false);
+
+  const [form, setForm] = useState({
+    // Step 1: Business & Contact
+    store: "",
+    owner: "",
+    businessType: BUSINESS_TYPES[0] as string,
+    phone: "",
+    email: "",
+    tagline: "",
+    // Step 2: KYC, Tax & Pickup Address
+    gstin: "",
+    pan: "",
+    address: "",
+    city: "",
+    state: "Gujarat",
+    pincode: "",
+    // Step 3: Bank Payout & Terms
+    accountHolder: "",
+    bankName: "",
+    accountNumber: "",
+    confirmAccountNumber: "",
+    ifsc: "",
+    website: "",
+    agreed: false,
+  });
+
+  const set = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) =>
+    setForm((prev) => ({ ...prev, [key]: value }));
+
+  const validateStep = (target: 1 | 2 | 3) => {
+    if (target === 1) {
+      if (!form.store.trim()) {
+        toast.error("Please enter your Store / Brand Name.");
+        return false;
+      }
+      if (!form.owner.trim()) {
+        toast.error("Please enter the Owner / Signatory Name.");
+        return false;
+      }
+      if (!/^\d{10}$/.test(form.phone.replace(/\D/g, ""))) {
+        toast.error("Please enter a valid 10-digit mobile number.");
+        return false;
+      }
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
+        toast.error("Please enter a valid business email address.");
+        return false;
+      }
+      return true;
+    }
+    if (target === 2) {
+      if (form.pan.trim() && !/^[A-Z]{5}\d{4}[A-Z]$/i.test(form.pan.trim())) {
+        toast.error("PAN format should be 10 characters (e.g. ABCDE1234F).");
+        return false;
+      }
+      if (!form.address.trim() || !form.city.trim()) {
+        toast.error("Please enter your pickup address and city.");
+        return false;
+      }
+      if (!/^\d{6}$/.test(form.pincode.trim())) {
+        toast.error("Please enter a valid 6-digit PIN code.");
+        return false;
+      }
+      return true;
+    }
+    return true;
+  };
+
+  const handleNext = () => {
+    if (!validateStep(step)) return;
+    setStep((s) => (s === 1 ? 2 : 3));
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (step < 3) {
+      handleNext();
+      return;
+    }
+    if (!form.accountHolder.trim() || !form.bankName.trim() || !form.accountNumber.trim()) {
+      toast.error("Please complete your bank account details.");
+      return;
+    }
+    if (form.accountNumber.trim() !== form.confirmAccountNumber.trim()) {
+      toast.error("Account numbers do not match.");
+      return;
+    }
+    if (!/^[A-Z]{4}0[A-Z0-9]{6}$/i.test(form.ifsc.trim())) {
+      toast.error("Please enter a valid 11-character IFSC code (e.g. HDFC0001234).");
+      return;
+    }
+    if (!form.agreed) {
+      toast.error("Please accept the Seller Terms & Policies to submit.");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      await submitSellerAppFn({
+        data: {
+          storeName: form.store.trim(),
+          ownerName: form.owner.trim(),
+          email: form.email.trim(),
+          category: form.businessType,
+          details: {
+            businessType: form.businessType,
+            phone: form.phone.trim(),
+            tagline: form.tagline.trim(),
+            gstin: form.gstin.trim(),
+            pan: form.pan.trim(),
+            address: form.address.trim(),
+            city: form.city.trim(),
+            state: form.state,
+            pincode: form.pincode.trim(),
+            accountHolder: form.accountHolder.trim(),
+            bankName: form.bankName.trim(),
+            accountNumber: form.accountNumber.trim(),
+            ifsc: form.ifsc.trim(),
+            website: form.website.trim(),
+          },
+        },
+      });
+    } catch (err) {
+      console.warn("[MySQL] Seller application sync skipped:", err);
+    } finally {
+      setSubmitting(false);
+      setSent(true);
+    }
+  };
+
+  const stepsMeta = [
+    [1, Building2, "Business Details"],
+    [2, MapPin, "Tax & Address"],
+    [3, Landmark, "Bank & Review"],
+  ] as const;
+
   return (
     <div>
-      <section className="relative overflow-hidden bg-navy-gradient pb-20 pt-44 text-pearl">
+      <section className="relative overflow-hidden bg-navy-gradient pb-20 pt-36 text-pearl md:pt-44">
         <img
           src={img.bannerFashion}
           alt=""
-          className="absolute inset-0 h-full w-full object-cover opacity-25"
+          className="absolute inset-0 h-full w-full object-cover opacity-20"
         />
-        <div className="relative grid w-full gap-12 px-4 md:px-8 lg:grid-cols-2">
-          <Reveal>
+        <div className="relative mx-auto grid w-full max-w-[1380px] items-start gap-10 px-4 md:px-8 lg:grid-cols-[0.85fr_1.15fr] lg:gap-14">
+          {/* Left: Clean Brand Headline & Onboarding Guide */}
+          <Reveal className="lg:sticky lg:top-28">
             <p className="text-xs font-bold uppercase tracking-[0.3em] text-gold-soft">
               Partner with Gujju ni Dukan
             </p>
-            <h1 className="mt-4 font-display text-6xl leading-tight">
+            <h1 className="mt-4 font-display text-5xl leading-tight md:text-6xl">
               Your brand,
               <br />
               <i className="text-gold-gradient">beyond limits</i>
             </h1>
-            <p className="mt-6 max-w-md text-pearl/70">
-              Join 1,200+ verified sellers. Simple onboarding, transparent {rate}% commission and
-              weekly payouts.
-            </p>
-            <div className="mt-10 grid max-w-md grid-cols-3 gap-4">
-              {[
-                [Globe, "40 countries"],
-                [Percent, `${rate}% commission`],
-                [Wallet, "Weekly payouts"],
-              ].map(([I, t]) => {
-                const Icon = I as typeof Globe;
+
+            <div className="mt-10 max-w-sm space-y-3">
+              {stepsMeta.map(([num, Icon, label]) => {
+                const active = step === num && !sent;
+                const done = sent || step > num;
                 return (
                   <div
-                    key={t as string}
-                    className="rounded-2xl border border-pearl/10 bg-pearl/5 p-4 text-center text-sm"
+                    key={num}
+                    className={cn(
+                      "flex items-center gap-3.5 rounded-2xl border px-4 py-3.5 transition",
+                      active
+                        ? "border-gold/60 bg-pearl/10 text-pearl"
+                        : done
+                          ? "border-emerald-400/30 bg-emerald-500/10 text-pearl/90"
+                          : "border-pearl/10 bg-pearl/5 text-pearl/60",
+                    )}
                   >
-                    <Icon className="mx-auto mb-2 h-5 w-5 text-gold" />
-                    {t as string}
+                    <span
+                      className={cn(
+                        "grid h-9 w-9 shrink-0 place-items-center rounded-xl",
+                        done
+                          ? "bg-emerald-500 text-white"
+                          : active
+                            ? "bg-gold-gradient text-navy"
+                            : "bg-pearl/10 text-pearl/70",
+                      )}
+                    >
+                      {done ? <Check className="h-4 w-4" /> : <Icon className="h-4 w-4" />}
+                    </span>
+                    <div>
+                      <p className="text-[10px] font-bold uppercase tracking-widest opacity-70">
+                        Step 0{num}
+                      </p>
+                      <p className="text-sm font-semibold">{label}</p>
+                    </div>
                   </div>
                 );
               })}
             </div>
+
+            <div className="mt-6 flex max-w-sm items-start gap-2.5 rounded-2xl border border-pearl/10 bg-pearl/5 px-4 py-3 text-xs text-pearl/75">
+              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-gold" />
+              <p>
+                Keep your <b>PAN</b>, optional <b>GSTIN</b>, pickup address, and <b>bank passbook / IFSC</b> handy for faster verification.
+              </p>
+            </div>
           </Reveal>
+
+          {/* Right: Complete 3-Step Vendor Registration Form */}
           <motion.form
-            initial={{ opacity: 0, y: 30 }}
+            initial={{ opacity: 0, y: 24 }}
             animate={{ opacity: 1, y: 0 }}
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (form.store && form.email) {
-                setSent(true);
-                void submitSellerAppFn({
-                  data: {
-                    storeName: form.store,
-                    ownerName: form.owner,
-                    email: form.email,
-                    category: form.category,
-                  },
-                }).catch((err) =>
-                  console.warn("[MySQL] Seller application sync skipped:", err),
-                );
-              }
-            }}
-            className="rounded-[2rem] bg-card p-8 text-foreground shadow-luxe"
+            onSubmit={handleSubmit}
+            className="rounded-[2rem] border border-border/60 bg-card p-6 text-foreground shadow-luxe sm:p-8 md:p-9"
           >
             {sent ? (
               <div className="py-10 text-center">
-                <div className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-gold-gradient">
+                <div className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-gold-gradient shadow-gold">
                   <Check className="h-8 w-8 text-navy" />
                 </div>
-                <h2 className="mt-4 font-display text-3xl">Application received</h2>
-                <p className="mt-2 text-muted-foreground">
-                  {form.store} is now pending approval by our team.
+                <h2 className="mt-5 font-display text-3xl">Application Submitted</h2>
+                <p className="mx-auto mt-2 max-w-md text-sm text-muted-foreground">
+                  Thank you, <b>{form.owner}</b>. Your application for <b>{form.store}</b> has been
+                  sent to our Admin team for verification. Once approved, your{" "}
+                  <b>auto-generated login password</b> will be emailed to <b>{form.email}</b>.
                 </p>
+
+                <div className="mx-auto mt-6 grid max-w-md grid-cols-2 gap-3 rounded-2xl border border-border bg-background/70 p-4 text-left text-xs">
+                  <div>
+                    <span className="text-muted-foreground">Business Type</span>
+                    <p className="mt-0.5 font-semibold">{form.businessType}</p>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground">Location</span>
+                    <p className="mt-0.5 font-semibold">
+                      {form.city}, {form.state}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground">Contact</span>
+                    <p className="mt-0.5 font-semibold">{form.phone}</p>
+                  </div>
+                  <div>
+                    <span className="text-muted-foreground">Bank</span>
+                    <p className="mt-0.5 font-semibold">{form.bankName}</p>
+                  </div>
+                </div>
+
                 <Link
                   to="/vendor-dashboard"
-                  className="mt-6 inline-block rounded-full bg-navy px-6 py-3 text-sm text-pearl"
+                  className="mt-7 inline-flex items-center gap-2 rounded-full bg-navy px-7 py-3 text-sm font-semibold text-pearl transition hover:bg-navy-soft"
                 >
-                  Preview seller dashboard
+                  Open Seller Dashboard
+                  <ArrowRight className="h-4 w-4" />
                 </Link>
               </div>
             ) : (
               <>
-                <h2 className="font-display text-3xl">Start selling</h2>
-                {(["store", "owner", "email"] as const).map((k) => (
-                  <label key={k} className="mt-4 block text-sm">
-                    <span className="mb-1 block capitalize text-muted-foreground">
-                      {k === "store" ? "Store name" : k}
-                    </span>
-                    <input
-                      required
-                      value={form[k]}
-                      onChange={(e) => setForm({ ...form, [k]: e.target.value })}
-                      type={k === "email" ? "email" : "text"}
-                      className="w-full rounded-xl border border-border bg-background px-4 py-3"
-                    />
-                  </label>
-                ))}
-                <label className="mt-4 block text-sm">
-                  <span className="mb-1 block text-muted-foreground">Primary category</span>
-                  <select
-                    value={form.category}
-                    onChange={(e) => setForm({ ...form, category: e.target.value })}
-                    className="w-full rounded-xl border border-border bg-background px-4 py-3"
-                  >
-                    {[
-                      "Fashion",
-                      "Electronics",
-                      "Home Decor",
-                      "Beauty",
-                      "Sports",
-                      "Toys",
-                      "Books",
-                    ].map((c) => (
-                      <option key={c}>{c}</option>
+                {/* Form Header + Compact Stepper */}
+                <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-border/80 pb-4">
+                  <div>
+                    <h2 className="font-display text-2xl sm:text-3xl">Vendor Registration</h2>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      Step {step} of 3 — {stepsMeta[step - 1]?.[2]}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {([1, 2, 3] as const).map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => {
+                          if (n < step || validateStep(step)) setStep(n);
+                        }}
+                        className={cn(
+                          "h-2 rounded-full transition-all",
+                          step === n
+                            ? "w-7 bg-gold-gradient"
+                            : step > n
+                              ? "w-3.5 bg-emerald-500"
+                              : "w-3.5 bg-border",
+                        )}
+                        aria-label={`Step ${n}`}
+                      />
                     ))}
-                  </select>
-                </label>
-                <button className="shimmer mt-6 w-full rounded-full bg-gold-gradient py-4 font-semibold text-navy shadow-gold">
-                  Submit application
-                </button>
+                  </div>
+                </div>
+
+                {/* STEP 1: Business & Contact Details */}
+                {step === 1 && (
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <label className="text-xs sm:col-span-2">
+                      <span className="mb-1.5 block font-semibold uppercase tracking-wider text-muted-foreground">
+                        Store / Brand Name *
+                      </span>
+                      <input
+                        value={form.store}
+                        onChange={(e) => set("store", e.target.value)}
+                        placeholder="e.g. Kathiyawad Silk House"
+                        className="w-full rounded-xl border border-border bg-background px-4 py-2.5 text-sm outline-none transition focus:border-gold focus:ring-2 focus:ring-gold/20"
+                      />
+                    </label>
+
+                    <label className="text-xs">
+                      <span className="mb-1.5 block font-semibold uppercase tracking-wider text-muted-foreground">
+                        Owner / Signatory Name *
+                      </span>
+                      <input
+                        value={form.owner}
+                        onChange={(e) => set("owner", e.target.value)}
+                        placeholder="Full legal name"
+                        className="w-full rounded-xl border border-border bg-background px-4 py-2.5 text-sm outline-none transition focus:border-gold focus:ring-2 focus:ring-gold/20"
+                      />
+                    </label>
+
+                    <label className="text-xs">
+                      <span className="mb-1.5 block font-semibold uppercase tracking-wider text-muted-foreground">
+                        Business Type *
+                      </span>
+                      <select
+                        value={form.businessType}
+                        onChange={(e) => set("businessType", e.target.value)}
+                        className="w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm outline-none transition focus:border-gold focus:ring-2 focus:ring-gold/20"
+                      >
+                        {BUSINESS_TYPES.map((t) => (
+                          <option key={t} value={t}>
+                            {t}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="text-xs">
+                      <span className="mb-1.5 block font-semibold uppercase tracking-wider text-muted-foreground">
+                        Mobile Number (WhatsApp) *
+                      </span>
+                      <input
+                        type="tel"
+                        maxLength={10}
+                        value={form.phone}
+                        onChange={(e) => set("phone", e.target.value.replace(/\D/g, ""))}
+                        placeholder="10-digit mobile number"
+                        className="w-full rounded-xl border border-border bg-background px-4 py-2.5 text-sm outline-none transition focus:border-gold focus:ring-2 focus:ring-gold/20"
+                      />
+                    </label>
+
+                    <label className="text-xs">
+                      <span className="mb-1.5 block font-semibold uppercase tracking-wider text-muted-foreground">
+                        Business Email *
+                      </span>
+                      <input
+                        type="email"
+                        value={form.email}
+                        onChange={(e) => set("email", e.target.value)}
+                        placeholder="store@business.com"
+                        className="w-full rounded-xl border border-border bg-background px-4 py-2.5 text-sm outline-none transition focus:border-gold focus:ring-2 focus:ring-gold/20"
+                      />
+                    </label>
+
+                    <label className="text-xs sm:col-span-2">
+                      <span className="mb-1.5 block font-semibold uppercase tracking-wider text-muted-foreground">
+                        About Your Store (Optional)
+                      </span>
+                      <textarea
+                        rows={2}
+                        value={form.tagline}
+                        onChange={(e) => set("tagline", e.target.value)}
+                        placeholder="Briefly describe the products you sell, manufacturing capacity, or brand story..."
+                        className="w-full rounded-xl border border-border bg-background px-4 py-2.5 text-sm outline-none transition focus:border-gold focus:ring-2 focus:ring-gold/20"
+                      />
+                    </label>
+                  </div>
+                )}
+
+                {/* STEP 2: KYC, Tax & Pickup Address */}
+                {step === 2 && (
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <label className="text-xs">
+                      <span className="mb-1.5 block font-semibold uppercase tracking-wider text-muted-foreground">
+                        GSTIN Number (Optional)
+                      </span>
+                      <input
+                        maxLength={15}
+                        value={form.gstin}
+                        onChange={(e) => set("gstin", e.target.value.toUpperCase())}
+                        placeholder="e.g. 24ABCDE1234F1Z5"
+                        className="w-full rounded-xl border border-border bg-background px-4 py-2.5 text-sm font-mono uppercase outline-none transition focus:border-gold focus:ring-2 focus:ring-gold/20"
+                      />
+                    </label>
+
+                    <label className="text-xs">
+                      <span className="mb-1.5 block font-semibold uppercase tracking-wider text-muted-foreground">
+                        PAN Card Number
+                      </span>
+                      <input
+                        maxLength={10}
+                        value={form.pan}
+                        onChange={(e) => set("pan", e.target.value.toUpperCase())}
+                        placeholder="e.g. ABCDE1234F"
+                        className="w-full rounded-xl border border-border bg-background px-4 py-2.5 text-sm font-mono uppercase outline-none transition focus:border-gold focus:ring-2 focus:ring-gold/20"
+                      />
+                    </label>
+
+                    <label className="text-xs sm:col-span-2">
+                      <span className="mb-1.5 block font-semibold uppercase tracking-wider text-muted-foreground">
+                        Pickup / Warehouse Address *
+                      </span>
+                      <textarea
+                        rows={2}
+                        value={form.address}
+                        onChange={(e) => set("address", e.target.value)}
+                        placeholder="Shop / Floor / Building, Street, Area, Landmark"
+                        className="w-full rounded-xl border border-border bg-background px-4 py-2.5 text-sm outline-none transition focus:border-gold focus:ring-2 focus:ring-gold/20"
+                      />
+                    </label>
+
+                    <label className="text-xs">
+                      <span className="mb-1.5 block font-semibold uppercase tracking-wider text-muted-foreground">
+                        City *
+                      </span>
+                      <input
+                        value={form.city}
+                        onChange={(e) => set("city", e.target.value)}
+                        placeholder="e.g. Ahmedabad"
+                        className="w-full rounded-xl border border-border bg-background px-4 py-2.5 text-sm outline-none transition focus:border-gold focus:ring-2 focus:ring-gold/20"
+                      />
+                    </label>
+
+                    <label className="text-xs">
+                      <span className="mb-1.5 block font-semibold uppercase tracking-wider text-muted-foreground">
+                        State *
+                      </span>
+                      <select
+                        value={form.state}
+                        onChange={(e) => set("state", e.target.value)}
+                        className="w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm outline-none transition focus:border-gold focus:ring-2 focus:ring-gold/20"
+                      >
+                        {INDIAN_STATES.map((st) => (
+                          <option key={st} value={st}>
+                            {st}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="text-xs sm:col-span-2">
+                      <span className="mb-1.5 block font-semibold uppercase tracking-wider text-muted-foreground">
+                        PIN Code *
+                      </span>
+                      <input
+                        maxLength={6}
+                        value={form.pincode}
+                        onChange={(e) => set("pincode", e.target.value.replace(/\D/g, ""))}
+                        placeholder="6-digit PIN code (e.g. 380015)"
+                        className="w-full rounded-xl border border-border bg-background px-4 py-2.5 text-sm outline-none transition focus:border-gold focus:ring-2 focus:ring-gold/20"
+                      />
+                    </label>
+                  </div>
+                )}
+
+                {/* STEP 3: Bank Payout Details & Declaration */}
+                {step === 3 && (
+                  <div className="space-y-4">
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <label className="text-xs">
+                        <span className="mb-1.5 block font-semibold uppercase tracking-wider text-muted-foreground">
+                          Account Holder Name *
+                        </span>
+                        <input
+                          value={form.accountHolder}
+                          onChange={(e) => set("accountHolder", e.target.value)}
+                          placeholder="Name as on bank passbook"
+                          className="w-full rounded-xl border border-border bg-background px-4 py-2.5 text-sm outline-none transition focus:border-gold focus:ring-2 focus:ring-gold/20"
+                        />
+                      </label>
+
+                      <label className="text-xs">
+                        <span className="mb-1.5 block font-semibold uppercase tracking-wider text-muted-foreground">
+                          Bank Name *
+                        </span>
+                        <input
+                          value={form.bankName}
+                          onChange={(e) => set("bankName", e.target.value)}
+                          placeholder="e.g. HDFC Bank, SBI, ICICI"
+                          className="w-full rounded-xl border border-border bg-background px-4 py-2.5 text-sm outline-none transition focus:border-gold focus:ring-2 focus:ring-gold/20"
+                        />
+                      </label>
+
+                      <label className="text-xs">
+                        <span className="mb-1.5 block font-semibold uppercase tracking-wider text-muted-foreground">
+                          Bank Account Number *
+                        </span>
+                        <input
+                          type="password"
+                          value={form.accountNumber}
+                          onChange={(e) => set("accountNumber", e.target.value.replace(/\D/g, ""))}
+                          placeholder="Enter account number"
+                          className="w-full rounded-xl border border-border bg-background px-4 py-2.5 text-sm outline-none transition focus:border-gold focus:ring-2 focus:ring-gold/20"
+                        />
+                      </label>
+
+                      <label className="text-xs">
+                        <span className="mb-1.5 block font-semibold uppercase tracking-wider text-muted-foreground">
+                          Confirm Account Number *
+                        </span>
+                        <input
+                          value={form.confirmAccountNumber}
+                          onChange={(e) =>
+                            set("confirmAccountNumber", e.target.value.replace(/\D/g, ""))
+                          }
+                          placeholder="Re-enter account number"
+                          className={cn(
+                            "w-full rounded-xl border bg-background px-4 py-2.5 text-sm outline-none transition focus:ring-2 focus:ring-gold/20",
+                            form.confirmAccountNumber &&
+                              form.confirmAccountNumber !== form.accountNumber
+                              ? "border-rose-400"
+                              : "border-border focus:border-gold",
+                          )}
+                        />
+                      </label>
+
+                      <label className="text-xs">
+                        <span className="mb-1.5 block font-semibold uppercase tracking-wider text-muted-foreground">
+                          IFSC Code *
+                        </span>
+                        <input
+                          maxLength={11}
+                          value={form.ifsc}
+                          onChange={(e) => set("ifsc", e.target.value.toUpperCase())}
+                          placeholder="e.g. HDFC0001234"
+                          className="w-full rounded-xl border border-border bg-background px-4 py-2.5 text-sm font-mono uppercase outline-none transition focus:border-gold focus:ring-2 focus:ring-gold/20"
+                        />
+                      </label>
+
+                      <label className="text-xs">
+                        <span className="mb-1.5 block font-semibold uppercase tracking-wider text-muted-foreground">
+                          Website / Instagram (Optional)
+                        </span>
+                        <input
+                          value={form.website}
+                          onChange={(e) => set("website", e.target.value)}
+                          placeholder="https:// or @handle"
+                          className="w-full rounded-xl border border-border bg-background px-4 py-2.5 text-sm outline-none transition focus:border-gold focus:ring-2 focus:ring-gold/20"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="flex items-start gap-2.5 rounded-2xl border border-border/80 bg-pearl-gradient/40 p-3.5 text-xs">
+                      <FileText className="mt-0.5 h-4 w-4 shrink-0 text-gold-deep" />
+                      <label className="flex cursor-pointer items-start gap-2.5">
+                        <input
+                          type="checkbox"
+                          checked={form.agreed}
+                          onChange={(e) => set("agreed", e.target.checked)}
+                          className="mt-0.5 h-4 w-4 accent-gold"
+                        />
+                        <span className="leading-relaxed text-muted-foreground">
+                          I confirm that all business, tax, and bank details provided are accurate
+                          and agree to the <b className="text-foreground">Gujju ni Dukan Seller Policy</b>.
+                        </span>
+                      </label>
+                    </div>
+                  </div>
+                )}
+
+                {/* Footer Navigation */}
+                <div className="mt-7 flex items-center justify-between gap-3 border-t border-border/80 pt-5">
+                  <button
+                    type="button"
+                    disabled={step === 1}
+                    onClick={() => setStep((s) => (s === 3 ? 2 : 1))}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-border px-5 py-2.5 text-xs font-semibold transition hover:border-gold disabled:opacity-40"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                    Back
+                  </button>
+
+                  {step < 3 ? (
+                    <button
+                      key="seller-next"
+                      type="button"
+                      onClick={handleNext}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-navy px-7 py-3 text-xs font-semibold text-pearl transition hover:bg-navy-soft"
+                    >
+                      Continue
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  ) : (
+                    <button
+                      key="seller-submit"
+                      type="submit"
+                      disabled={submitting}
+                      className="shimmer inline-flex items-center gap-2 rounded-full bg-gold-gradient px-7 py-3 text-xs font-bold text-navy shadow-gold transition hover:opacity-95 disabled:opacity-50"
+                    >
+                      {submitting ? "Submitting..." : "Submit Seller Application"}
+                      <Check className="h-4 w-4" />
+                    </button>
+                  )}
+                </div>
               </>
             )}
           </motion.form>

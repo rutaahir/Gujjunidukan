@@ -195,6 +195,18 @@ export const vendors: Vendor[] = [
   },
 ];
 
+export type ProductVariant = {
+  skuCode?: string;
+  color?: string;
+  size?: string;
+  price: number;
+  mrp: number;
+  stock: number;
+  image?: string;
+  images?: string[];
+  available?: boolean;
+};
+
 export type Product = {
   id: string;
   name: string;
@@ -206,9 +218,11 @@ export type Product = {
   rating: number;
   reviews: number;
   image: string;
+  images?: string[];
   stock: number;
   colors: string[];
   sizes?: string[];
+  variants?: ProductVariant[];
   description: string;
   specs: Record<string, string>;
   tag?: string;

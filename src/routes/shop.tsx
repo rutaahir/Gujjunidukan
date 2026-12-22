@@ -2,8 +2,8 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "framer-motion";
 import { ChevronRight, Grid3x3, List, SlidersHorizontal, X } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { categories, getProduct, inr, products as defaultProducts, vendors } from "@/lib/data";
-import { resolveImg } from "@/lib/images";
+import { categories as seedCategories, inr, products as defaultProducts, vendors } from "@/lib/data";
+import { resolveCategoryImg, resolveImg } from "@/lib/images";
 import { useStore } from "@/lib/store";
 import { ProductCard } from "@/components/shop/ProductCard";
 import { Stars } from "@/components/shop/bits";
@@ -68,16 +68,55 @@ function Shop() {
   const [loading, setLoading] = useState(true);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const compare = useStore((s) => s.compare);
+  const catalogCategories = useStore((s) => s.catalogCategories);
   const [showCompare, setShowCompare] = useState(false);
-  const category = categories.find((c) => c.id === cat);
+  const [subCat, setSubCat] = useState<string | null>(null);
+
+  const displayCategories = useMemo(() => {
+    const raw =
+      catalogCategories.length > 0
+        ? catalogCategories
+        : seedCategories.map((c, idx) => ({
+            id: c.id,
+            name: c.name,
+            image: c.image,
+            displayOrder: idx,
+          }));
+    return raw.map((c) => {
+      const seed = seedCategories.find(
+        (s) => s.id === c.id || s.name.toLowerCase() === c.name.toLowerCase(),
+      );
+      const count = products.filter(
+        (p) =>
+          p.category.toLowerCase() === c.id.toLowerCase() ||
+          p.category.toLowerCase() === c.name.toLowerCase(),
+      ).length;
+      return {
+        id: c.id,
+        name: c.name,
+        image: resolveCategoryImg(c.id, c.image),
+        blurb: seed?.blurb ?? `Curated selection across ${c.name} — authentic picks crafted to last.`,
+        subs: seed?.subs ?? [],
+        count,
+      };
+    });
+  }, [catalogCategories, products]);
+
+  const category = displayCategories.find(
+    (c) => cat && (c.id.toLowerCase() === cat.toLowerCase() || c.name.toLowerCase() === cat.toLowerCase()),
+  );
 
   useEffect(() => {
     setSort(sortParam ?? "featured");
   }, [sortParam]);
 
   useEffect(() => {
+    setSubCat(null);
+  }, [cat]);
+
+  useEffect(() => {
     setCount(PAGE);
-  }, [cat, q, brands, vendorSel, minRating, inStock, price, sort]);
+  }, [cat, subCat, q, brands, vendorSel, minRating, inStock, price, sort]);
 
   useEffect(() => {
     setLoading(true);
@@ -89,7 +128,21 @@ function Shop() {
   const list = useMemo(() => {
     let r = products.filter(
       (p) =>
-        (!cat || p.category === cat) &&
+        (!cat ||
+          p.category.toLowerCase() === cat.toLowerCase() ||
+          (category && p.category.toLowerCase() === category.name.toLowerCase())) &&
+        (!subCat ||
+          (
+            p.name +
+            " " +
+            p.description +
+            " " +
+            (p.tag ?? "") +
+            " " +
+            Object.values(p.specs).join(" ")
+          )
+            .toLowerCase()
+            .includes(subCat.toLowerCase())) &&
         (!q ||
           (p.name + " " + p.brand + " " + p.category).toLowerCase().includes(q.toLowerCase())) &&
         p.price >= price[0] &&
@@ -105,16 +158,17 @@ function Shop() {
     if (sort === "popular") r = [...r].sort((a, b) => b.reviews - a.reviews);
     if (sort === "discount") r = [...r].sort((a, b) => a.price / a.mrp - b.price / b.mrp);
     return r;
-  }, [cat, q, price, brands, vendorSel, minRating, inStock, sort, products]);
+  }, [cat, category, subCat, q, price, brands, vendorSel, minRating, inStock, sort, products]);
 
   const toggle = (arr: string[], set: (v: string[]) => void, v: string) =>
     set(arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v]);
   const reset = () => {
-    setPrice([0, 160000]);
+    setPrice([0, maxCatalogPrice]);
     setBrands([]);
     setVendorSel([]);
     setMinRating(0);
     setInStock(false);
+    setSubCat(null);
   };
 
   const Filters = (
@@ -125,22 +179,29 @@ function Shop() {
           <button
             onClick={() => navigate({ search: (s) => ({ ...s, cat: undefined }) })}
             className={cn(
-              "rounded-full border px-3 py-1.5 text-xs",
-              !cat ? "border-navy bg-navy text-pearl" : "border-border",
+              "inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs transition",
+              !cat ? "border-navy bg-navy text-pearl" : "border-border hover:border-gold",
             )}
           >
-            All
+            <span>All</span>
+            <span className="opacity-65">({products.length})</span>
           </button>
-          {categories.map((c) => (
+          {displayCategories.map((c) => (
             <button
               key={c.id}
               onClick={() => navigate({ search: (s) => ({ ...s, cat: c.id }) })}
               className={cn(
-                "rounded-full border px-3 py-1.5 text-xs",
-                cat === c.id ? "border-navy bg-navy text-pearl" : "border-border",
+                "inline-flex items-center gap-1.5 rounded-full border py-1 pl-1.5 pr-3 text-xs transition",
+                cat === c.id ? "border-navy bg-navy text-pearl" : "border-border hover:border-gold",
               )}
             >
-              {c.name}
+              <img
+                src={c.image}
+                alt=""
+                className="h-5 w-5 rounded-full bg-pearl object-contain p-0.5"
+              />
+              <span>{c.name}</span>
+              <span className="opacity-65">({c.count})</span>
             </button>
           ))}
         </div>
@@ -272,6 +333,37 @@ function Shop() {
           {category?.blurb ??
             "Every product, every maker — handpicked across our global marketplace."}
         </p>
+        {category && category.subs.length > 0 && (
+          <div className="relative mt-5 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setSubCat(null)}
+              className={cn(
+                "rounded-full border px-3.5 py-1 text-xs font-medium transition",
+                !subCat
+                  ? "border-gold bg-gold text-navy"
+                  : "border-pearl/25 bg-pearl/10 text-pearl hover:border-gold/60",
+              )}
+            >
+              All {category.name}
+            </button>
+            {category.subs.map((sub) => (
+              <button
+                type="button"
+                key={sub}
+                onClick={() => setSubCat((cur) => (cur === sub ? null : sub))}
+                className={cn(
+                  "rounded-full border px-3.5 py-1 text-xs font-medium transition",
+                  subCat === sub
+                    ? "border-gold bg-gold text-navy"
+                    : "border-pearl/25 bg-pearl/10 text-pearl hover:border-gold/60",
+                )}
+              >
+                {sub}
+              </button>
+            ))}
+          </div>
+        )}
       </section>
 
       <div className="mt-10 grid gap-10 lg:grid-cols-[260px_1fr]">

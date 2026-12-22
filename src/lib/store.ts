@@ -72,7 +72,7 @@ export const defaultFlashSale: FlashSaleConfig = {
   ctaText: "Shop all deals",
   endsAt: "",
   productIds: [],
-  maxProducts: 4,
+  maxProducts: 5,
 };
 
 const defaultPromoBanners: PromoBanner[] = [
@@ -124,6 +124,16 @@ export type AuthUser = {
 
 export type LocalUserRecord = AuthUser & { password?: string };
 
+export type QaSubmission = {
+  id: string;
+  vendorId: string;
+  vendorName: string;
+  product: Product;
+  qaStatus: "Pending" | "Approved" | "Rejected";
+  qaNotes?: string;
+  submittedAt: string;
+};
+
 type State = {
   user: AuthUser | null;
   token: string | null;
@@ -149,6 +159,9 @@ type State = {
   updatePromoBanner: (id: string, patch: Partial<PromoBanner>) => void;
   deletePromoBanner: (id: string) => void;
   resetPromoBanners: () => void;
+  qaQueue: QaSubmission[];
+  submitForQa: (item: QaSubmission) => void;
+  reviewQaProduct: (id: string, qaStatus: "Approved" | "Rejected", qaNotes?: string) => void;
   flashSale: FlashSaleConfig;
   updateFlashSale: (patch: Partial<FlashSaleConfig>) => void;
   resetFlashSale: () => void;
@@ -222,7 +235,13 @@ export const useStore = create<State>()(
           catalogVendors:
             catalogVendors && catalogVendors.length > 0 ? catalogVendors : s.catalogVendors,
         })),
-      setCatalogCategories: (catalogCategories) => set({ catalogCategories }),
+      setCatalogCategories: (catalogCategories) =>
+        set({
+          catalogCategories: [...catalogCategories].sort(
+            (a, b) =>
+              (a.displayOrder ?? 0) - (b.displayOrder ?? 0) || a.name.localeCompare(b.name),
+          ),
+        }),
       getProductById: (id) => get().catalogProducts.find((p) => p.id === id),
       getVendorById: (id) => get().catalogVendors.find((v) => v.id === id),
       login: (user, token) => set({ user, token, authModalOpen: false }),
@@ -333,6 +352,24 @@ export const useStore = create<State>()(
       deletePromoBanner: (id) =>
         set((s) => ({ promoBanners: s.promoBanners.filter((b) => b.id !== id) })),
       resetPromoBanners: () => set({ promoBanners: defaultPromoBanners }),
+      qaQueue: [],
+      submitForQa: (item) =>
+        set((s) => ({ qaQueue: [item, ...s.qaQueue.filter((q) => q.id !== item.id)] })),
+      reviewQaProduct: (id, qaStatus, qaNotes) =>
+        set((s) => {
+          const item = s.qaQueue.find((q) => q.id === id);
+          const nextQueue = s.qaQueue.map((q) =>
+            q.id === id ? { ...q, qaStatus, ...(qaNotes ? { qaNotes } : {}) } : q,
+          );
+          if (qaStatus === "Approved" && item) {
+            const exists = s.catalogProducts.some((p) => p.id === item.product.id);
+            return {
+              qaQueue: nextQueue,
+              catalogProducts: exists ? s.catalogProducts : [item.product, ...s.catalogProducts],
+            };
+          }
+          return { qaQueue: nextQueue };
+        }),
       flashSale: defaultFlashSale,
       updateFlashSale: (patch) =>
         set((s) => ({ flashSale: { ...s.flashSale, ...patch } })),
@@ -410,7 +447,18 @@ export const useStore = create<State>()(
     }),
     {
       name: "nexora-store",
+      version: 1,
       skipHydration: true,
+      migrate: (persisted, version) => {
+        const state = (persisted ?? {}) as State;
+        if (version < 1 && state.flashSale && state.flashSale.maxProducts === 4) {
+          return {
+            ...state,
+            flashSale: { ...state.flashSale, maxProducts: 5 },
+          };
+        }
+        return state;
+      },
       partialize: ({
         cartOpen: _c,
         authModalOpen: _a,

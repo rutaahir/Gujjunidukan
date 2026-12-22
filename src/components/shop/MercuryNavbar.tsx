@@ -198,17 +198,17 @@ export function MercuryNavbar({
 
   const useSimpleFallback = Boolean(prefersReducedMotion || isCoarsePointer);
 
-  // Light caramel-brown liquid chrome gradient matching the light-brown + white font request
+  // Warm champagne-bronze liquid chrome gradient tailored to Gujju ni Dukan
   const mainMercuryStyle = {
     background:
-      "radial-gradient(ellipse at 28% 24%, #e9c5a2 0%, #c88e5a 34%, #a66c3c 70%, #8b5428 100%)",
+      "radial-gradient(ellipse at 30% 22%, #edd2b5 0%, #c88e5a 36%, #9f6333 74%, #7e4920 100%)",
     boxShadow:
-      "inset 0 1.5px 2px rgba(255, 246, 234, 0.72), inset 0 -2px 3px rgba(96, 52, 20, 0.28)",
+      "inset 0 1.5px 2px rgba(255, 248, 238, 0.78), inset 0 -2px 3px rgba(82, 42, 19, 0.3)",
   } as const;
 
   const trailDropStyle = {
     background:
-      "radial-gradient(ellipse at 32% 26%, #ecc8a5 0%, #c88e5a 38%, #a26738 76%, #885025 100%)",
+      "radial-gradient(ellipse at 32% 24%, #eed3b7 0%, #c88e5a 40%, #9b5e2e 78%, #7c471e 100%)",
   } as const;
 
   const triggerClickRipple = () => {
@@ -218,7 +218,10 @@ export function MercuryNavbar({
   };
 
   return (
-    <nav aria-label="Main navigation" className={cn("hidden flex-1 justify-center xl:flex", className)}>
+    <nav
+      aria-label="Main navigation"
+      className={cn("hidden min-w-0 flex-1 items-center justify-center xl:flex", className)}
+    >
       {/* Hidden inline SVG gooey metaball filter (applied ONLY to background blob layer) */}
       {!useSimpleFallback && (
         <svg
@@ -228,17 +231,17 @@ export function MercuryNavbar({
           <defs>
             <filter
               id={filterId}
-              x="-30%"
-              y="-80%"
-              width="160%"
-              height="260%"
+              x="-35%"
+              y="-100%"
+              width="170%"
+              height="300%"
               colorInterpolationFilters="sRGB"
             >
-              <feGaussianBlur in="SourceGraphic" stdDeviation="9" result="blur" />
+              <feGaussianBlur in="SourceGraphic" stdDeviation="8" result="blur" />
               <feColorMatrix
                 in="blur"
                 mode="matrix"
-                values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 24 -9"
+                values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 23 -9"
                 result="goo"
               />
               <feComposite in="SourceGraphic" in2="goo" operator="atop" />
@@ -250,13 +253,13 @@ export function MercuryNavbar({
       <div
         ref={containerRef}
         onMouseLeave={() => setHoveredKey(null)}
-        className="relative flex items-center rounded-full border border-[#c98f5b]/30 bg-card/85 p-1 shadow-sm backdrop-blur-md"
+        className="relative flex h-11 items-center rounded-full border border-[#c88e5a]/30 bg-[#fffcf7]/92 p-1.5 shadow-[0_4px_20px_-6px_rgba(82,42,19,0.12),inset_0_1px_0_rgba(255,255,255,0.95)] backdrop-blur-xl"
       >
         {/* Background Liquid Mercury Blob Layer */}
         {useSimpleFallback ? (
           <motion.div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-y-1 left-0 rounded-full transition-opacity duration-200"
+            className="pointer-events-none absolute inset-y-1.5 left-0 rounded-full transition-opacity duration-200"
             style={{
               x: fallbackX,
               width: fallbackW,
@@ -267,7 +270,7 @@ export function MercuryNavbar({
         ) : (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 overflow-visible drop-shadow-[0_6px_14px_rgba(139,84,40,0.3)] transition-opacity duration-200"
+            className="pointer-events-none absolute inset-0 overflow-visible drop-shadow-[0_6px_14px_rgba(126,73,32,0.28)] transition-opacity duration-200"
             style={{ opacity: hasRect ? 1 : 0 }}
           >
             <div
@@ -276,7 +279,7 @@ export function MercuryNavbar({
             >
               {/* Full-bodied trailing oval drop (splits cleanly on wide sweeps & merges back in) */}
               <motion.div
-                className="absolute top-1/2 left-0 h-[76%] -translate-y-1/2 rounded-full"
+                className="absolute top-1/2 left-0 h-[72%] -translate-y-1/2 rounded-full"
                 style={{
                   x: dropX,
                   width: dropW,
@@ -290,7 +293,7 @@ export function MercuryNavbar({
 
               {/* Primary light-brown liquid pill */}
               <motion.div
-                className="absolute inset-y-1 left-0 rounded-full"
+                className="absolute inset-y-1.5 left-0 rounded-full"
                 style={{
                   x: mainX,
                   width: mainW,
@@ -356,15 +359,22 @@ export function MercuryNavbar({
                 triggerClickRipple();
               }}
               className={cn(
-                "relative z-10 whitespace-nowrap rounded-full px-3.5 py-1.5 text-sm font-medium transition-colors duration-300",
+                "relative z-10 inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 py-1.5 text-[13.5px] font-medium tracking-[0.005em] transition-colors duration-300 2xl:px-4",
                 isCovered
-                  ? "font-semibold text-white drop-shadow-[0_1px_1px_rgba(72,34,14,0.3)]"
-                  : "text-[#5c3921]/80 hover:text-[#3d2210]",
+                  ? "text-white drop-shadow-[0_1px_2px_rgba(72,34,14,0.35)]"
+                  : "text-[#5c3921]/85 hover:text-[#3d2210]",
               )}
             >
-              {item.label}
+              <span>{item.label}</span>
               {item.badge && (
-                <span className="absolute -right-0.5 -top-1 rounded-full bg-sale px-1.5 text-[9px] font-bold text-white shadow-sm">
+                <span
+                  className={cn(
+                    "inline-flex items-center rounded-full px-1.5 py-[2px] text-[9px] font-bold uppercase leading-none tracking-wider transition-colors duration-300",
+                    isCovered
+                      ? "bg-[#fffaf2] text-[#8b5428] shadow-xs"
+                      : "bg-sale text-white shadow-xs",
+                  )}
+                >
                   {item.badge}
                 </span>
               )}

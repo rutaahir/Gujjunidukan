@@ -53,3 +53,62 @@ export function resolveCategoryImg(id?: string | null, value?: string | null): s
   if (resolved === img.hero) return img.watch;
   return resolved;
 }
+
+/**
+ * Reads an uploaded image File, resizes large photos client-side to keep
+ * data URLs compact for storage/DB persistence, and preserves PNG/WebP alpha.
+ */
+export function readUploadedImage(file: File, maxDim = 420): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (!file.type.startsWith("image/")) {
+      reject(new Error("Please choose an image file (PNG, JPG, WebP, SVG)."));
+      return;
+    }
+    if (file.size > 12 * 1024 * 1024) {
+      reject(new Error("Image is larger than 12 MB. Please choose a smaller photo."));
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("Could not read selected image."));
+    reader.onload = () => {
+      const raw = typeof reader.result === "string" ? reader.result : "";
+      if (!raw) {
+        reject(new Error("Selected image was empty."));
+        return;
+      }
+      if (file.type === "image/svg+xml" || typeof document === "undefined") {
+        resolve(raw);
+        return;
+      }
+
+      const image = new Image();
+      image.onerror = () => resolve(raw);
+      image.onload = () => {
+        const w = image.naturalWidth || maxDim;
+        const h = image.naturalHeight || maxDim;
+        const scale = Math.min(1, maxDim / Math.max(w, h));
+        const targetW = Math.max(1, Math.round(w * scale));
+        const targetH = Math.max(1, Math.round(h * scale));
+
+        const canvas = document.createElement("canvas");
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          resolve(raw);
+          return;
+        }
+        ctx.drawImage(image, 0, 0, targetW, targetH);
+
+        const keepAlpha = file.type === "image/png" || file.type === "image/webp";
+        const out = keepAlpha
+          ? canvas.toDataURL("image/webp", 0.86)
+          : canvas.toDataURL("image/jpeg", 0.84);
+        resolve(out.length < raw.length ? out : raw);
+      };
+      image.src = raw;
+    };
+    reader.readAsDataURL(file);
+  });
+}

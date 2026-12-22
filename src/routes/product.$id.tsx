@@ -21,6 +21,7 @@ import { SectionTitle, Stars } from "@/components/shop/bits";
 import { cn } from "@/lib/utils";
 import { fetchProductByIdFn, getProductReviewsFn, submitProductReviewFn, toggleWishlistFn } from "@/lib/api";
 import { FREE_SHIPPING_MIN, SHIPPING_FEE } from "@/lib/pricing";
+import { inferOptionLabel } from "@/lib/category-attributes";
 import type { ProductReviewRecord } from "@/lib/marketplace.server";
 
 export const Route = createFileRoute("/product/$id")({
@@ -46,27 +47,43 @@ export const Route = createFileRoute("/product/$id")({
 });
 
 const swatch: Record<string, string> = {
-  Midnight: "bg-navy",
-  Gold: "bg-gold",
-  Pearl: "bg-pearl",
-  Navy: "bg-navy-soft",
-  Noir: "bg-foreground",
-  Cognac: "bg-gold-deep",
-  Rosso: "bg-sale",
-  Brass: "bg-gold",
-  Champagne: "bg-gold-soft",
-  Silver: "bg-muted",
-  Titanium: "bg-muted-foreground",
-  "Midnight Blue": "bg-navy",
-  Camel: "bg-gold-soft",
-  Ivory: "bg-pearl",
-  Rouge: "bg-sale",
-  Nude: "bg-accent",
-  Berry: "bg-destructive",
-  Honey: "bg-gold",
-  Black: "bg-foreground",
-  Hardcover: "bg-navy-soft",
+  Midnight: "bg-[#171e35]",
+  Obsidian: "bg-[#1a1a1d]",
+  Black: "bg-[#111111]",
+  Noir: "bg-[#141414]",
+  Gold: "bg-gradient-to-br from-[#f6e0a2] via-[#d4a34e] to-[#9b6b22]",
+  "Rose Gold": "bg-gradient-to-br from-[#f2c6c2] via-[#d4978f] to-[#a96b64]",
+  Champagne: "bg-[#e8d2ae]",
+  Pearl: "bg-[#faf6ef]",
+  Ivory: "bg-[#f8f3e8]",
+  White: "bg-[#ffffff]",
+  Silver: "bg-gradient-to-br from-[#f1f3f5] via-[#cfd4da] to-[#868e96]",
+  Titanium: "bg-[#7f8389]",
+  Navy: "bg-[#171e35]",
+  "Midnight Blue": "bg-[#1b2a4a]",
+  Blue: "bg-[#2563eb]",
+  Cognac: "bg-[#9c5221]",
+  Brown: "bg-[#6f3f1d]",
+  Camel: "bg-[#c8a27a]",
+  Rosso: "bg-[#b91c1c]",
+  Red: "bg-[#dc2626]",
+  Rose: "bg-[#e11d48]",
+  Rouge: "bg-[#9f1239]",
+  Emerald: "bg-[#059669]",
+  Green: "bg-[#15803d]",
+  Brass: "bg-[#b58938]",
+  Nude: "bg-[#d6b296]",
+  Berry: "bg-[#881337]",
+  Honey: "bg-[#d97706]",
+  Hardcover: "bg-[#232d4f]",
 };
+
+function getColorSwatchClass(name: string): string {
+  if (swatch[name]) return swatch[name]!;
+  const lower = name.toLowerCase();
+  const matched = Object.entries(swatch).find(([k]) => k.toLowerCase() === lower);
+  return matched ? matched[1] : "bg-muted";
+}
 
 function ProductPage() {
   const { id } = Route.useParams();
@@ -76,9 +93,10 @@ function ProductPage() {
   const catalogVendors = useStore((s) => s.catalogVendors);
   const vendor = catalogVendors.find((v) => v.id === p.vendorId) ?? getVendor(p.vendorId);
   const navigate = useNavigate();
+  const firstVar = p.variants?.[0];
   const [view, setView] = useState(0);
-  const [color, setColor] = useState(p.colors[0] ?? "");
-  const [size, setSize] = useState(p.sizes?.[0]);
+  const [color, setColor] = useState(firstVar?.color ?? p.colors[0] ?? "");
+  const [size, setSize] = useState(firstVar?.size ?? p.sizes?.[0]);
   const [qty, setQty] = useState(1);
   const [tab, setTab] = useState<"desc" | "specs" | "reviews" | "qa">("desc");
   const [zoom, setZoom] = useState<{ x: number; y: number } | null>(null);
@@ -100,9 +118,10 @@ function ProductPage() {
 
   useEffect(() => {
     useStore.getState().view(p.id);
+    const v0 = p.variants?.[0];
     setView(0);
-    setColor(p.colors[0] ?? "");
-    setSize(p.sizes?.[0]);
+    setColor(v0?.color ?? p.colors[0] ?? "");
+    setSize(v0?.size ?? p.sizes?.[0]);
     setQty(1);
 
     // Fetch live product reviews from MySQL
@@ -119,51 +138,178 @@ function ProductPage() {
     { cls: "scale-90 rotate-3", bg: "bg-muted" },
     { cls: "scale-150 translate-x-6", bg: "bg-accent" },
   ];
+  const variantList = p.variants ?? [];
+  const activeVariant =
+    variantList.length > 0
+      ? variantList.find(
+          (v) =>
+            (!color || (v.color ?? "") === color) &&
+            (!size || (v.size ?? "") === size),
+        ) ??
+        variantList.find((v) => !color || (v.color ?? "") === color) ??
+        variantList[0]
+      : undefined;
+
+  const activePrice = activeVariant?.price ?? p.price;
+  const activeMrp = activeVariant?.mrp ?? p.mrp;
+  const activeStock = activeVariant ? activeVariant.stock : p.stock;
+  const activeDiscount =
+    activeMrp > activePrice ? Math.round(((activeMrp - activePrice) / activeMrp) * 100) : 0;
+
+  // Build real multi-image gallery from selected variant images, falling back to product gallery
+  const isCleanUrl = (u?: string) => Boolean(u && !(u.startsWith("data:") && u.length <= 510));
+  const rawGallery = Array.from(
+    new Set([
+      ...(activeVariant?.images ?? []).filter(isCleanUrl),
+      ...(activeVariant?.image && isCleanUrl(activeVariant.image) ? [activeVariant.image] : []),
+      ...(p.images ?? []).filter(isCleanUrl),
+      ...(isCleanUrl(p.image) ? [p.image] : []),
+    ]),
+  ).map((u) => resolveImg(u));
+  const galleryImages = rawGallery.length > 0 ? rawGallery : [resolveImg(p.image)];
+  const activeImage = galleryImages[view] ?? galleryImages[0] ?? resolveImg(p.image);
+  const useMultiGallery = galleryImages.length > 1;
+
+  // Derive unique display colors from both p.colors and p.variants (case-insensitive)
+  const displayColors = Array.from(
+    new Map(
+      [
+        ...p.colors,
+        ...variantList.map((v) => v.color ?? "").filter(Boolean),
+      ]
+        .map((c) => c.trim())
+        .filter(Boolean)
+        .map((c) => [c.toLowerCase(), c]),
+    ).values(),
+  );
+
+  // Derive unique display sizes from both p.sizes and p.variants
+  const displaySizes = Array.from(
+    new Set([
+      ...(p.sizes ?? []),
+      ...variantList.map((v) => v.size ?? "").filter(Boolean),
+    ]),
+  );
+
+  const getColorPreview = (c: string) => {
+    const match = variantList.find((v) => (v.color ?? "").toLowerCase() === c.toLowerCase());
+    return {
+      image: match?.image && isCleanUrl(match.image) ? resolveImg(match.image) : undefined,
+      price: match?.price,
+      outOfStock: match ? match.available === false || match.stock === 0 : false,
+    };
+  };
   const variant = [color, size].filter(Boolean).join(" / ");
-  const out = p.stock === 0;
+  const out = activeVariant ? activeVariant.available === false || activeStock === 0 : activeStock === 0;
   const similarPool = catalogProducts.length ? catalogProducts : products;
   const similar = similarPool
     .filter((x) => x.category === p.category && x.id !== p.id)
     .concat(similarPool.filter((x) => x.category !== p.category))
     .slice(0, 5);
 
+  const handleSelectColor = (nextColor: string) => {
+    setColor(nextColor);
+    setView(0);
+    if (!variantList.length) return;
+    const forColor = variantList.filter(
+      (v) => (v.color ?? "").toLowerCase() === nextColor.toLowerCase(),
+    );
+    if (!forColor.length) return;
+    const stillValid = forColor.some((v) => (v.size ?? "") === (size ?? ""));
+    if (!stillValid) {
+      const preferred =
+        forColor.find((v) => v.available !== false && v.stock > 0) ?? forColor[0];
+      if (preferred?.size) setSize(preferred.size);
+    }
+  };
+
+  const handleSelectSize = (nextSize: string) => {
+    setSize(nextSize);
+    setView(0);
+    if (!variantList.length) return;
+    const forSize = variantList.filter((v) => (v.size ?? "") === nextSize);
+    if (!forSize.length) return;
+    const stillValid = forSize.some(
+      (v) => (v.color ?? "").toLowerCase() === (color || "").toLowerCase(),
+    );
+    if (!stillValid) {
+      const preferred =
+        forSize.find((v) => v.available !== false && v.stock > 0) ?? forSize[0];
+      if (preferred?.color) setColor(preferred.color);
+    }
+  };
+
+  const isSizeInCurrentColor = (s: string) => {
+    if (!variantList.length) return true;
+    return variantList.some(
+      (v) =>
+        v.size === s &&
+        (!color || !v.color || v.color.toLowerCase() === color.toLowerCase()),
+    );
+  };
+
+  const isSizeAvailable = (s: string) => {
+    if (!variantList.length) return true;
+    const matched = variantList.filter(
+      (v) =>
+        v.size === s &&
+        (!color || !v.color || v.color.toLowerCase() === color.toLowerCase()),
+    );
+    if (!matched.length) {
+      // Check if available in another colour
+      return variantList.some((v) => v.size === s && v.available !== false && v.stock > 0);
+    }
+    return matched.some((v) => v.available !== false && v.stock > 0);
+  };
+
   return (
-    <div className="w-full px-4 pt-24 md:px-8 md:pt-28">
-      <nav className="flex items-center gap-1 text-xs text-muted-foreground">
-        <Link to="/">Home</Link>
+    <div className="mx-auto w-full max-w-[1380px] px-4 pt-24 md:px-8 md:pt-28">
+      <nav className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+        <Link to="/" className="hover:text-foreground">Home</Link>
         <ChevronRight className="h-3 w-3" />
-        <Link to="/shop" search={{ cat: p.category }} className="capitalize">
+        <Link to="/shop" search={{ cat: p.category }} className="capitalize hover:text-foreground">
           {p.category}
         </Link>
         <ChevronRight className="h-3 w-3" />
-        <span className="text-foreground">{p.name}</span>
+        <span className="truncate font-medium text-foreground">{p.name}</span>
       </nav>
-      <div className="mt-6 grid gap-12 lg:grid-cols-2">
-        <div className="flex gap-4 lg:sticky lg:top-40 lg:self-start">
-          <div className="flex flex-col gap-3">
-            {views.map((v, i) => (
-              <button
-                key={i}
-                onClick={() => setView(i)}
-                className={cn(
-                  "h-20 w-20 overflow-hidden rounded-2xl border-2 transition",
-                  v.bg,
-                  view === i ? "border-gold shadow-gold" : "border-transparent",
-                )}
-              >
-                <img
-                  src={resolveImg(p.image)}
-                  alt=""
-                  className={cn("h-full w-full object-contain mix-blend-multiply", v.cls)}
-                />
-              </button>
-            ))}
-          </div>
+      <div className="mt-6 grid gap-8 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,0.92fr)] lg:gap-12">
+        <div className="flex flex-col-reverse gap-3 sm:flex-row lg:sticky lg:top-24 lg:self-start">
+          {useMultiGallery && (
+            <div className="flex gap-2.5 overflow-x-auto pb-1 sm:flex-col sm:overflow-visible sm:pb-0">
+              {galleryImages.map((src, i) => (
+                <button
+                  key={`${src}-${i}`}
+                  onClick={() => {
+                    setView(i);
+                    const matched = (p.variants ?? []).find(
+                      (v) =>
+                        (v.image && resolveImg(v.image) === src) ||
+                        (v.images ?? []).some((u) => resolveImg(u) === src),
+                    );
+                    if (matched) {
+                      if (matched.color) setColor(matched.color);
+                      if (matched.size) setSize(matched.size);
+                    }
+                  }}
+                  className={cn(
+                    "h-16 w-16 shrink-0 overflow-hidden rounded-2xl border-2 bg-[#faf6ef] p-1.5 transition sm:h-20 sm:w-20",
+                    view === i
+                      ? "border-gold shadow-gold"
+                      : "border-border/60 hover:border-gold/50",
+                  )}
+                >
+                  <img
+                    src={src}
+                    alt=""
+                    className="h-full w-full object-contain mix-blend-multiply"
+                  />
+                </button>
+              ))}
+            </div>
+          )}
           <div
-            className={cn(
-              "relative flex-1 cursor-zoom-in overflow-hidden rounded-[2rem] transition-colors duration-700",
-              views[view]?.bg,
-            )}
+            className="relative flex max-h-[540px] flex-1 cursor-zoom-in items-center justify-center overflow-hidden rounded-[2rem] border border-border/60 bg-[#faf6ef] shadow-xs"
             onMouseMove={(e) => {
               const r = e.currentTarget.getBoundingClientRect();
               setZoom({
@@ -174,7 +320,7 @@ function ProductPage() {
             onMouseLeave={() => setZoom(null)}
           >
             <div
-              className="transition-transform duration-300"
+              className="flex h-full w-full items-center justify-center transition-transform duration-300"
               style={
                 zoom
                   ? { transformOrigin: `${zoom.x}% ${zoom.y}%`, transform: "scale(2)" }
@@ -183,118 +329,187 @@ function ProductPage() {
             >
               <AnimatePresence mode="wait">
                 <motion.img
-                  key={view}
-                  src={resolveImg(p.image)}
+                  key={`${view}-${activeImage}`}
+                  src={activeImage}
                   alt={p.name}
-                  initial={{ opacity: 0, scale: 0.9, rotate: -4 }}
-                  animate={{ opacity: 1, scale: 1, rotate: 0 }}
-                  exit={{ opacity: 0, scale: 1.05 }}
-                  transition={{ duration: 0.5 }}
-                  className={cn(
-                    "aspect-square w-full object-contain p-8 mix-blend-multiply transition-transform duration-300",
-                    views[view]?.cls,
-                  )}
+                  initial={{ opacity: 0, scale: 0.96 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 1.02 }}
+                  transition={{ duration: 0.35 }}
+                  className="aspect-square max-h-[500px] w-full object-contain p-8 mix-blend-multiply sm:p-10"
                 />
               </AnimatePresence>
             </div>
-            {discount(p) > 0 && (
-              <span className="absolute left-6 top-6 rounded-full bg-sale px-3 py-1 text-sm font-bold text-gold-foreground">
-                -{discount(p)}%
+            {activeDiscount > 0 && (
+              <span className="absolute left-5 top-5 rounded-full bg-sale px-3 py-1 text-xs font-bold text-white shadow-xs">
+                -{activeDiscount}% OFF
               </span>
             )}
+            <span className="pointer-events-none absolute bottom-4 right-4 rounded-full bg-white/85 px-3 py-1 text-[10px] font-semibold text-navy/80 shadow-xs backdrop-blur-sm">
+              Hover to zoom
+            </span>
           </div>
         </div>
 
         <div>
-          <Link
-            to="/vendor/$id"
-            params={{ id: p.vendorId }}
-            className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-[0.25em] text-gold-deep"
-          >
-            {vendor?.name} {vendor?.verified && <BadgeCheck className="h-4 w-4" />}
-          </Link>
-          <h1 className="mt-3 font-display text-4xl leading-tight md:text-5xl">{p.name}</h1>
-          <div className="mt-3 flex items-center gap-3 text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Link
+              to="/vendor/$id"
+              params={{ id: p.vendorId }}
+              className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-[0.22em] text-gold-deep hover:underline"
+            >
+              {vendor?.name} {vendor?.verified && <BadgeCheck className="h-4 w-4" />}
+            </Link>
+            <span className="rounded-full border border-border bg-card px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+              {p.category}
+            </span>
+          </div>
+          <h1 className="mt-2.5 font-display text-3xl leading-tight md:text-4xl">{p.name}</h1>
+          <div className="mt-2.5 flex items-center gap-3 text-sm">
             <Stars value={p.rating} />
             <b>{p.rating}</b>
-            <button onClick={() => setTab("reviews")} className="text-muted-foreground underline">
+            <button onClick={() => setTab("reviews")} className="text-muted-foreground underline hover:text-foreground">
               {p.reviews.toLocaleString()} reviews
             </button>
           </div>
-          <div className="mt-6 flex items-baseline gap-4">
-            <span className="font-display text-4xl">{inr(p.price)}</span>
-            <span className="text-lg text-muted-foreground line-through">{inr(p.mrp)}</span>
-            <span className="rounded-full bg-sale/10 px-3 py-1 text-sm font-bold text-sale">
-              Save {inr(p.mrp - p.price)}
-            </span>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            Inclusive of all taxes · EMI from {inr(p.price / 12)}/mo
-          </p>
-
-          <div className="mt-8">
-            <p className="mb-3 text-sm font-semibold">
-              Colour: <span className="font-normal text-muted-foreground">{color}</span>
-            </p>
-            <div className="flex gap-3">
-              {p.colors.map((c) => (
-                <button
-                  key={c}
-                  onClick={() => setColor(c)}
-                  aria-label={c}
-                  className={cn(
-                    "relative h-10 w-10 rounded-full ring-1 ring-border transition",
-                    swatch[c] ?? "bg-muted",
-                    color === c && "ring-2 ring-gold ring-offset-2",
-                  )}
-                >
-                  {color === c && (
-                    <motion.span
-                      layoutId="sw"
-                      className="absolute -inset-1.5 rounded-full border-2 border-gold"
-                    />
-                  )}
-                </button>
-              ))}
+          <div className="mt-5 rounded-2xl border border-border/70 bg-[#faf6ef]/70 p-4">
+            <div className="flex flex-wrap items-baseline gap-3">
+              <span className="font-display text-3xl md:text-4xl">{inr(activePrice)}</span>
+              {activeMrp > activePrice && (
+                <>
+                  <span className="text-base text-muted-foreground line-through">
+                    {inr(activeMrp)}
+                  </span>
+                  <span className="rounded-full bg-sale/10 px-3 py-1 text-xs font-bold text-sale">
+                    Save {inr(activeMrp - activePrice)}
+                  </span>
+                </>
+              )}
             </div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Inclusive of all taxes · EMI from {inr(activePrice / 12)}/mo
+              {activeVariant?.skuCode ? ` · SKU: ${activeVariant.skuCode}` : ""}
+            </p>
           </div>
-          {p.sizes && (
+
+          {displayColors.length > 0 && (
+            <div className="mt-8">
+              <p className="mb-3 text-sm font-semibold">
+                Colour:{" "}
+                <span className="font-normal text-foreground">{color || displayColors[0]}</span>
+              </p>
+              <div className="flex flex-wrap gap-2.5">
+                {displayColors.map((c) => {
+                  const selected = (color || displayColors[0] || "").toLowerCase() === c.toLowerCase();
+                  const preview = getColorPreview(c);
+                  return (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => handleSelectColor(c)}
+                      className={cn(
+                        "flex items-center gap-2.5 rounded-2xl border-2 px-2.5 py-2 text-left text-xs transition",
+                        selected
+                          ? "border-gold bg-gold/10 shadow-xs"
+                          : "border-border bg-card hover:border-gold/60",
+                        preview.outOfStock && "opacity-60",
+                      )}
+                    >
+                      {preview.image ? (
+                        <img
+                          src={preview.image}
+                          alt={c}
+                          className="h-9 w-9 shrink-0 rounded-xl border border-border/60 bg-[#faf6ef] object-contain p-0.5 mix-blend-multiply"
+                        />
+                      ) : (
+                        <span
+                          className={cn(
+                            "h-7 w-7 shrink-0 rounded-full ring-1 ring-border/80",
+                            getColorSwatchClass(c),
+                          )}
+                        />
+                      )}
+                      <span className="pr-1">
+                        <span className="flex items-center gap-1.5 font-semibold text-foreground">
+                          <span
+                            className={cn(
+                              "h-2.5 w-2.5 rounded-full ring-1 ring-black/15",
+                              getColorSwatchClass(c),
+                            )}
+                          />
+                          {c}
+                        </span>
+                        {preview.price !== undefined && (
+                          <span className="block text-[10px] text-muted-foreground">
+                            {preview.outOfStock ? "Out of stock" : inr(preview.price)}
+                          </span>
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+          {displaySizes.length > 0 && (
             <div className="mt-6">
-              <p className="mb-3 text-sm font-semibold">Size</p>
+              <p className="mb-3 text-sm font-semibold">
+                {inferOptionLabel(p.category, displaySizes)}:{" "}
+                <span className="font-normal text-foreground">
+                  {size ?? displaySizes[0]}
+                </span>
+              </p>
               <div className="flex flex-wrap gap-2">
-                {p.sizes.map((s) => (
-                  <button
-                    key={s}
-                    onClick={() => setSize(s)}
-                    className={cn(
-                      "min-w-14 rounded-xl border px-4 py-2.5 text-sm font-medium transition",
-                      size === s
-                        ? "border-navy bg-navy text-pearl"
-                        : "border-border hover:border-navy",
-                    )}
-                  >
-                    {s}
-                  </button>
-                ))}
+                {displaySizes.map((s) => {
+                  const inColor = isSizeInCurrentColor(s);
+                  const avail = isSizeAvailable(s);
+                  const altColor = !inColor
+                    ? variantList.find((v) => v.size === s)?.color
+                    : undefined;
+                  return (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => handleSelectSize(s)}
+                      title={
+                        altColor
+                          ? `Available in ${altColor} (click to switch)`
+                          : undefined
+                      }
+                      className={cn(
+                        "relative min-w-16 rounded-xl border-2 px-4 py-2.5 text-sm font-semibold transition",
+                        size === s
+                          ? "border-navy bg-navy text-pearl shadow-xs"
+                          : !avail
+                            ? "border-dashed border-border/70 text-muted-foreground/60 line-through"
+                            : inColor
+                              ? "border-border bg-card hover:border-navy"
+                              : "border-dashed border-border/80 bg-card/60 text-muted-foreground hover:border-gold hover:text-foreground",
+                      )}
+                    >
+                      {s}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           )}
 
-          <div className="mt-8 flex flex-wrap items-center gap-3">
-            <div className="flex items-center rounded-full border border-border">
+          <div className="mt-7 flex flex-wrap items-center gap-2.5">
+            <div className="flex h-12 items-center rounded-full border border-border bg-card">
               <button
                 onClick={() => setQty((q) => Math.max(1, q - 1))}
                 aria-label="Decrease"
-                className="p-3.5"
+                className="grid h-12 w-10 place-items-center text-muted-foreground hover:text-foreground"
               >
                 <Minus className="h-4 w-4" />
               </button>
-              <span className="w-8 text-center font-semibold">{qty}</span>
+              <span className="w-7 text-center text-sm font-bold">{qty}</span>
               <button
-                onClick={() => setQty((q) => Math.min(Math.min(10, Math.max(1, p.stock)), q + 1))}
-                disabled={out || qty >= Math.min(10, p.stock)}
+                onClick={() => setQty((q) => Math.min(Math.min(10, Math.max(1, activeStock)), q + 1))}
+                disabled={out || qty >= Math.min(10, activeStock)}
                 aria-label="Increase"
-                className="p-3.5 disabled:opacity-40"
+                className="grid h-12 w-10 place-items-center text-muted-foreground hover:text-foreground disabled:opacity-40"
               >
                 <Plus className="h-4 w-4" />
               </button>
@@ -302,20 +517,20 @@ function ProductPage() {
             <button
               disabled={out}
               onClick={() => {
-                useStore.getState().add(p.id, qty, variant, p.stock);
+                useStore.getState().add(p.id, qty, variant, activeStock);
                 toast.success("Added to bag", { description: `${p.name} · ${variant}` });
               }}
-              className="flex-1 rounded-full bg-navy py-4 font-semibold text-pearl transition hover:bg-navy-soft disabled:opacity-50"
+              className="h-12 flex-1 rounded-full bg-navy text-sm font-semibold text-pearl shadow-sm transition hover:bg-navy-soft disabled:opacity-50"
             >
               {out ? "Sold out" : "Add to bag"}
             </button>
             <button
               disabled={out}
               onClick={() => {
-                useStore.getState().add(p.id, qty, variant, p.stock);
+                useStore.getState().add(p.id, qty, variant, activeStock);
                 navigate({ to: "/checkout" });
               }}
-              className="shimmer flex-1 rounded-full bg-gold-gradient py-4 font-semibold text-gold-foreground shadow-gold disabled:opacity-50"
+              className="shimmer h-12 flex-1 rounded-full bg-gold-gradient text-sm font-bold text-gold-foreground shadow-gold disabled:opacity-50"
             >
               Buy now
             </button>
@@ -330,22 +545,28 @@ function ProductPage() {
                 toast(on ? "Saved to wishlist" : "Removed from wishlist");
               }}
               aria-label="Wishlist"
-              className="grid h-14 w-14 place-items-center rounded-full border border-border"
+              className="grid h-12 w-12 shrink-0 place-items-center rounded-full border border-border bg-card transition hover:border-gold"
             >
               <Heart className={cn("h-5 w-5", wished && "fill-sale text-sale")} />
             </button>
           </div>
           <p
             className={cn(
-              "mt-3 text-sm font-medium",
-              out ? "text-sale" : p.stock < 10 ? "text-sale" : "text-gold-deep",
+              "mt-3 flex items-center gap-1.5 text-xs font-semibold",
+              out ? "text-sale" : activeStock < 10 ? "text-sale" : "text-emerald-700",
             )}
           >
+            <span
+              className={cn(
+                "h-2 w-2 rounded-full",
+                out ? "bg-sale" : activeStock < 10 ? "bg-amber-500" : "bg-emerald-500",
+              )}
+            />
             {out
               ? "Currently unavailable"
-              : p.stock < 10
-                ? `Hurry — only ${p.stock} left`
-                : "In stock, ready to ship"}
+              : activeStock < 10
+                ? `Hurry — only ${activeStock} left in stock`
+                : `In stock (${activeStock} available), ready to ship`}
           </p>
 
           <form

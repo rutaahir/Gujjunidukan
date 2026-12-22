@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "framer-motion";
-import { Check, CreditCard, Landmark, Loader2, Smartphone, Wallet, Download, FileText } from "lucide-react";
+import { Check, CreditCard, Landmark, Loader2, ShieldCheck, Smartphone, Wallet, Download } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { inr } from "@/lib/data";
@@ -9,8 +9,19 @@ import { cartTotals } from "@/lib/pricing";
 import { useStore } from "@/lib/store";
 import { useCartGroups } from "@/lib/use-cart";
 import { cn } from "@/lib/utils";
-import { getUserAddressesFn, submitOrderFn } from "@/lib/api";
+import {
+  createRazorpayOrderFn,
+  getUserAddressesFn,
+  submitOrderFn,
+  verifyRazorpayPaymentFn,
+} from "@/lib/api";
 import type { AddressRecord } from "@/lib/auth.server";
+import {
+  openOfficialRazorpayCheckout,
+  RazorpayBadgeStrip,
+  RazorpayTestModal,
+  type RazorpaySuccessPayload,
+} from "@/components/shop/RazorpayTestModal";
 
 export const Route = createFileRoute("/checkout")({
   head: () => ({
@@ -36,6 +47,9 @@ type CompletedOrderSnapshot = {
   discount: number;
   shipping: number;
   total: number;
+  paymentLabel: string;
+  razorpayPaymentId?: string;
+  razorpayOrderId?: string;
 };
 
 function Checkout() {
@@ -53,11 +67,15 @@ function Checkout() {
     pin: "380015",
   });
   const [method, setMethod] = useState<"standard" | "express">("standard");
-  const [pay, setPay] = useState<"card" | "upi" | "netbanking" | "cod">("card");
+  const [pay, setPay] = useState<"razorpay" | "card" | "upi" | "netbanking" | "cod">("razorpay");
   const [upiId, setUpiId] = useState("harshil@upi");
   const [bank, setBank] = useState("HDFC Bank");
   const [savedAddresses, setSavedAddresses] = useState<AddressRecord[]>([]);
   const [placing, setPlacing] = useState(false);
+  const [rzpSimOrder, setRzpSimOrder] = useState<{
+    orderId: string;
+    rzpOrderId: string;
+  } | null>(null);
   const [completed, setCompleted] = useState<CompletedOrderSnapshot | null>(null);
   const t = cartTotals(subtotal, coupon, method);
 
@@ -94,17 +112,15 @@ function Checkout() {
     }
     setStep((s) => s + 1);
   };
-  const place = async () => {
-    if (cart.length === 0) return;
-    if (pay === "upi" && !/^[\w.-]+@[\w.-]+$/.test(upiId.trim())) {
-      toast.error("Please enter a valid UPI ID (e.g. name@upi)");
-      return;
-    }
-    setPlacing(true);
-    const id = "NX-" + Math.floor(10000 + Math.random() * 89999);
+  const finalizeOrder = async (
+    orderId: string,
+    dbPaymentMethod: "card" | "upi" | "netbanking" | "cod",
+    paymentLabel: string,
+    rzpDetails?: { paymentId: string; rzpOrderId: string },
+  ) => {
     const address = `${addr.line}, ${addr.city}`;
     const snapshot: CompletedOrderSnapshot = {
-      id,
+      id: orderId,
       date: new Date().toISOString().slice(0, 10),
       items: cart.map((c) => {
         const p = findProduct(c.id);
@@ -120,12 +136,19 @@ function Checkout() {
       discount: t.discount,
       shipping: t.shipping,
       total: t.total,
+      paymentLabel,
+      ...(rzpDetails
+        ? {
+            razorpayPaymentId: rzpDetails.paymentId,
+            razorpayOrderId: rzpDetails.rzpOrderId,
+          }
+        : {}),
     };
 
     try {
       const ok = await submitOrderFn({
         data: {
-          id,
+          id: orderId,
           ...(user?.id ? { userId: user.id } : {}),
           subtotal: t.subtotal,
           discount: t.discount,
@@ -134,7 +157,7 @@ function Checkout() {
           ...(coupon ? { couponCode: coupon } : {}),
           status: "Processing",
           shippingMethod: method,
-          paymentMethod: pay,
+          paymentMethod: dbPaymentMethod,
           address,
           items: cart,
         },
@@ -147,7 +170,7 @@ function Checkout() {
     }
 
     useStore.getState().placeOrder({
-      id,
+      id: orderId,
       date: snapshot.date,
       items: cart,
       total: t.total,
@@ -156,6 +179,102 @@ function Checkout() {
     });
     setPlacing(false);
     setCompleted(snapshot);
+  };
+
+  const handleRazorpaySuccess = async (
+    localOrderId: string,
+    mode: "live_api" | "simulator",
+    payload: RazorpaySuccessPayload,
+  ) => {
+    setRzpSimOrder(null);
+    setPlacing(true);
+    try {
+      const verification = await verifyRazorpayPaymentFn({
+        data: {
+          mode,
+          razorpayOrderId: payload.razorpayOrderId,
+          razorpayPaymentId: payload.razorpayPaymentId,
+          razorpaySignature: payload.razorpaySignature,
+        },
+      });
+      if (!verification.verified) {
+        toast.error(verification.reason || "Razorpay payment verification failed");
+        setPlacing(false);
+        return;
+      }
+      toast.success("Razorpay Test Payment verified!", {
+        description: `Payment ID: ${payload.razorpayPaymentId}`,
+      });
+      await finalizeOrder(
+        localOrderId,
+        payload.subMethod,
+        `RAZORPAY TEST (${payload.subMethod.toUpperCase()})`,
+        {
+          paymentId: payload.razorpayPaymentId,
+          rzpOrderId: payload.razorpayOrderId,
+        },
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not verify Razorpay payment");
+      setPlacing(false);
+    }
+  };
+
+  const place = async () => {
+    if (cart.length === 0) return;
+    if (pay === "upi" && !/^[\w.-]+@[\w.-]+$/.test(upiId.trim())) {
+      toast.error("Please enter a valid UPI ID (e.g. name@upi)");
+      return;
+    }
+
+    setPlacing(true);
+    const id = "NX-" + Math.floor(10000 + Math.random() * 89999);
+
+    if (pay === "razorpay") {
+      try {
+        const orderRes = await createRazorpayOrderFn({
+          data: {
+            amountInRupees: t.total,
+            receiptId: id,
+            customerName: addr.name,
+            ...(user?.email ? { customerEmail: user.email } : {}),
+          },
+        });
+
+        if (orderRes.mode === "live_api") {
+          setPlacing(false);
+          await openOfficialRazorpayCheckout({
+            keyId: orderRes.keyId,
+            amountPaise: orderRes.amountPaise,
+            razorpayOrderId: orderRes.razorpayOrderId,
+            customerName: addr.name,
+            customerEmail: user?.email || "customer@gujjunidukan.com",
+            customerPhone: addr.phone,
+            onSuccess: (payload) => void handleRazorpaySuccess(id, "live_api", payload),
+            onFailure: (msg) => {
+              toast.error("Razorpay payment failed", { description: msg });
+              setPlacing(false);
+            },
+            onDismiss: () => {
+              toast.info("Razorpay checkout closed before payment");
+              setPlacing(false);
+            },
+          });
+          return;
+        }
+
+        // Test simulator mode when RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET aren't set yet
+        setPlacing(false);
+        setRzpSimOrder({ orderId: id, rzpOrderId: orderRes.razorpayOrderId });
+        return;
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : "Could not initialize Razorpay checkout");
+        setPlacing(false);
+        return;
+      }
+    }
+
+    await finalizeOrder(id, pay, `${pay.toUpperCase()} (DEMO)`);
   };
 
   if (completed)
@@ -177,8 +296,13 @@ function Checkout() {
           <h1 className="mt-6 font-display text-4xl">Order confirmed</h1>
           <p className="mt-2 text-muted-foreground">
             Order <b className="text-foreground">{completed.id}</b> is being prepared. This was a
-            demo payment — no money was charged.
+            test-mode payment — no real money was charged.
           </p>
+          {completed.razorpayPaymentId && (
+            <p className="mt-3 inline-block rounded-full bg-emerald-500/10 px-4 py-1.5 font-mono text-xs font-semibold text-emerald-700">
+              Razorpay Ref: {completed.razorpayPaymentId}
+            </p>
+          )}
           <div className="mt-8 flex flex-wrap justify-center gap-3">
             <button
               onClick={() => {
@@ -192,8 +316,8 @@ Date:           ${completed.date}
 Customer:       ${addr.name}
 Phone:          ${addr.phone}
 Address:        ${addr.line}, ${addr.city} - ${addr.pin}
-Payment Method: ${pay.toUpperCase()} (DEMO)
-Payment Status: COMPLETED / PAID
+Payment Method: ${completed.paymentLabel}
+${completed.razorpayPaymentId ? `Razorpay PayID: ${completed.razorpayPaymentId}\nRazorpay OrdID: ${completed.razorpayOrderId}\n` : ""}Payment Status: COMPLETED / PAID (TEST MODE)
 
 -----------------------------------------
 ITEMS PURCHASED:
@@ -374,18 +498,37 @@ Questions? Contact support@gujjunidukan.shop
                 <div className="space-y-4">
                   <h2 className="font-display text-2xl">Payment</h2>
                   <p className="rounded-xl bg-accent px-4 py-2 text-xs">
-                    Demo mode — no real payment will be processed.
+                    Razorpay Test Mode active — test payments safely without charging real money.
                   </p>
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                    <button
+                      type="button"
+                      onClick={() => setPay("razorpay")}
+                      className={cn(
+                        "col-span-2 flex items-center justify-between gap-3 rounded-2xl border-2 p-4 text-sm font-semibold transition sm:col-span-3",
+                        pay === "razorpay"
+                          ? "border-[#072654] bg-[#072654]/[0.05]"
+                          : "border-border hover:border-[#072654]/40",
+                      )}
+                    >
+                      <span className="flex items-center gap-3">
+                        <ShieldCheck className="h-5 w-5 text-[#072654]" />
+                        <span>Razorpay (UPI, Cards, Netbanking, Wallets)</span>
+                      </span>
+                      <span className="rounded-full bg-amber-400 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-navy">
+                        Test Mode
+                      </span>
+                    </button>
                     {(
                       [
-                        ["card", CreditCard, "Card"],
-                        ["upi", Smartphone, "UPI"],
+                        ["card", CreditCard, "Card (Demo)"],
+                        ["upi", Smartphone, "UPI (Demo)"],
                         ["netbanking", Landmark, "Net banking"],
                         ["cod", Wallet, "Cash on delivery"],
                       ] as const
                     ).map(([k, I, l]) => (
                       <button
+                        type="button"
                         key={k}
                         onClick={() => setPay(k)}
                         className={cn(
@@ -398,6 +541,23 @@ Questions? Contact support@gujjunidukan.shop
                       </button>
                     ))}
                   </div>
+                  {pay === "razorpay" && (
+                    <div className="space-y-3 pt-1">
+                      <RazorpayBadgeStrip />
+                      <div className="rounded-2xl border border-border bg-background/60 p-4 text-xs leading-relaxed text-muted-foreground">
+                        <p className="font-semibold text-foreground">
+                          Ready for Test Checkout ({inr(t.total)})
+                        </p>
+                        <p className="mt-1">
+                          Click <b>Pay {inr(t.total)} with Razorpay</b> below to launch Razorpay Test
+                          Mode (supports test UPI <code>success@razorpay</code>, test card{" "}
+                          <code>4111 1111 1111 1111</code>, Netbanking &amp; Wallets). Add your{" "}
+                          <code>RAZORPAY_KEY_ID</code> &amp; <code>RAZORPAY_KEY_SECRET</code> in{" "}
+                          <code>.env</code> anytime to switch to your own Razorpay account keys.
+                        </p>
+                      </div>
+                    </div>
+                  )}
                   {pay === "card" && (
                     <div className="relative mt-4 h-48 overflow-hidden rounded-3xl bg-navy-gradient p-6 text-pearl shadow-luxe">
                       <div className="absolute -right-10 -top-10 h-40 w-40 rounded-full bg-gold/30 blur-2xl" />
@@ -456,10 +616,19 @@ Questions? Contact support@gujjunidukan.shop
               <button
                 onClick={place}
                 disabled={placing}
-                className="flex items-center gap-2 rounded-full bg-gold-gradient px-8 py-3 text-sm font-semibold text-navy shadow-gold"
+                className={cn(
+                  "flex items-center gap-2 rounded-full px-8 py-3 text-sm font-semibold shadow-gold transition",
+                  pay === "razorpay"
+                    ? "bg-[#072654] text-white hover:bg-[#0d356d]"
+                    : "bg-gold-gradient text-navy",
+                )}
               >
                 {placing && <Loader2 className="h-4 w-4 animate-spin" />}
-                {placing ? "Processing…" : `Pay ${inr(t.total)}`}
+                {placing
+                  ? "Processing…"
+                  : pay === "razorpay"
+                    ? `Pay ${inr(t.total)} with Razorpay`
+                    : `Pay ${inr(t.total)}`}
               </button>
             )}
           </div>
@@ -505,6 +674,27 @@ Questions? Contact support@gujjunidukan.shop
           </div>
         </aside>
       </div>
+
+      <RazorpayTestModal
+        open={Boolean(rzpSimOrder)}
+        amountRupees={t.total}
+        razorpayOrderId={rzpSimOrder?.rzpOrderId ?? ""}
+        customerName={addr.name}
+        customerPhone={addr.phone}
+        onSuccess={(payload) => {
+          if (rzpSimOrder) {
+            void handleRazorpaySuccess(rzpSimOrder.orderId, "simulator", payload);
+          }
+        }}
+        onFailure={(msg) => {
+          setRzpSimOrder(null);
+          toast.error("Razorpay test payment failed", { description: msg });
+        }}
+        onClose={() => {
+          setRzpSimOrder(null);
+          toast.info("Razorpay window closed");
+        }}
+      />
     </div>
   );
 }

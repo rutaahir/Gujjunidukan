@@ -1,11 +1,11 @@
 -- Nexora Marketplace MySQL Database Schema
 -- Production Multi-Vendor Architecture
 
-CREATE DATABASE IF NOT EXISTS `nexora_marketplace`
+CREATE DATABASE IF NOT EXISTS `GujjuniDukan`
   CHARACTER SET utf8mb4
   COLLATE utf8mb4_unicode_ci;
 
-USE `nexora_marketplace`;
+USE `GujjuniDukan`;
 
 -- 1. Users & Authentication
 CREATE TABLE IF NOT EXISTS `users` (
@@ -70,7 +70,7 @@ CREATE TABLE IF NOT EXISTS `categories` (
   `id` VARCHAR(50) NOT NULL,
   `name` VARCHAR(100) NOT NULL,
   `slug` VARCHAR(100) NOT NULL UNIQUE,
-  `image` VARCHAR(500) DEFAULT NULL,
+  `image` MEDIUMTEXT DEFAULT NULL,
   `commission_rate` DECIMAL(4,2) NOT NULL DEFAULT 10.00,
   `display_order` INT NOT NULL DEFAULT 0,
   `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -112,7 +112,7 @@ CREATE TABLE IF NOT EXISTS `product_skus` (
   `mrp` DECIMAL(10,2) NOT NULL,
   `stock_quantity` INT NOT NULL DEFAULT 0,
   `reserved_stock` INT NOT NULL DEFAULT 0,
-  `image` VARCHAR(500) DEFAULT NULL,
+  `image` MEDIUMTEXT DEFAULT NULL,
   `status` ENUM('Active', 'OutOfStock', 'Discontinued') NOT NULL DEFAULT 'Active',
   `created_at` TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
@@ -125,7 +125,7 @@ CREATE TABLE IF NOT EXISTS `product_images` (
   `id` INT AUTO_INCREMENT NOT NULL,
   `product_id` VARCHAR(50) NOT NULL,
   `sku_id` VARCHAR(50) DEFAULT NULL,
-  `url` VARCHAR(500) NOT NULL,
+  `url` MEDIUMTEXT NOT NULL,
   `display_order` INT NOT NULL DEFAULT 0,
   PRIMARY KEY (`id`),
   CONSTRAINT `fk_img_product` FOREIGN KEY (`product_id`) REFERENCES `products` (`id`) ON DELETE CASCADE

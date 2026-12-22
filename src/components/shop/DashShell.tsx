@@ -10,6 +10,7 @@ export function DashShell<K extends string>({
   items,
   active,
   onChange,
+  hideHeaderTitle = false,
   children,
 }: {
   title: string;
@@ -17,6 +18,7 @@ export function DashShell<K extends string>({
   items: readonly (readonly [K, LucideIcon, string])[];
   active: K;
   onChange: (k: K) => void;
+  hideHeaderTitle?: boolean;
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
@@ -81,18 +83,29 @@ export function DashShell<K extends string>({
         </div>
       )}
       <div className="min-w-0 flex-1">
-        <header className="sticky top-0 z-30 flex items-center gap-4 border-b border-border bg-background/80 px-6 py-4 backdrop-blur">
-          <button className="lg:hidden" onClick={() => setOpen(true)} aria-label="Menu">
-            {open ? <X /> : <Menu />}
-          </button>
-          <div>
-            <p className="text-xs text-muted-foreground">{title}</p>
-            <h1 className="font-display text-2xl">{label}</h1>
+        {hideHeaderTitle ? (
+          <div className="flex items-center justify-between px-6 pt-4 lg:hidden">
+            <button onClick={() => setOpen(true)} aria-label="Menu">
+              {open ? <X /> : <Menu />}
+            </button>
+            <div className="grid h-9 w-9 place-items-center rounded-full bg-navy font-display text-sm text-gold-soft">
+              SH
+            </div>
           </div>
-          <div className="ml-auto grid h-10 w-10 place-items-center rounded-full bg-navy font-display text-gold-soft">
-            SH
-          </div>
-        </header>
+        ) : (
+          <header className="sticky top-0 z-30 flex items-center gap-4 border-b border-border bg-background/80 px-6 py-4 backdrop-blur">
+            <button className="lg:hidden" onClick={() => setOpen(true)} aria-label="Menu">
+              {open ? <X /> : <Menu />}
+            </button>
+            <div>
+              <p className="text-xs text-muted-foreground">{title}</p>
+              <h1 className="font-display text-2xl">{label}</h1>
+            </div>
+            <div className="ml-auto grid h-10 w-10 place-items-center rounded-full bg-navy font-display text-gold-soft">
+              SH
+            </div>
+          </header>
+        )}
         <motion.div
           key={active}
           initial={{ opacity: 0, y: 14 }}
