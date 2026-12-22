@@ -5,21 +5,23 @@ import {
   ChevronRight,
   Heart,
   MapPin,
+  MessageCircle,
   Minus,
   Plus,
   RotateCcw,
   ShieldCheck,
   Truck,
+  X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { discount, getProduct, getVendor, inr, products, reviewsSample } from "@/lib/data";
+import { discount, getProduct, getVendor, inr, products, reviewsSample, type ProductPaymentMode } from "@/lib/data";
 import { resolveImg } from "@/lib/images";
 import { useStore } from "@/lib/store";
 import { ProductCard } from "@/components/shop/ProductCard";
 import { SectionTitle, Stars } from "@/components/shop/bits";
 import { cn } from "@/lib/utils";
-import { fetchProductByIdFn, getProductReviewsFn, submitProductReviewFn, toggleWishlistFn } from "@/lib/api";
+import { fetchProductByIdFn, getProductReviewsFn, logWhatsappInquiryFn, submitProductReviewFn, toggleWishlistFn } from "@/lib/api";
 import { FREE_SHIPPING_MIN, SHIPPING_FEE } from "@/lib/pricing";
 import { inferOptionLabel } from "@/lib/category-attributes";
 import type { ProductReviewRecord } from "@/lib/marketplace.server";
@@ -115,6 +117,16 @@ function ProductPage() {
     },
   ]);
   const [newQ, setNewQ] = useState("");
+  const [waModalOpen, setWaModalOpen] = useState(false);
+  const [waName, setWaName] = useState("");
+  const [waPhone, setWaPhone] = useState("");
+
+  const productPaymentModes: ProductPaymentMode[] =
+    p.paymentModes && p.paymentModes.length > 0 ? p.paymentModes : ["online", "cod"];
+  const allowOnline = productPaymentModes.includes("online");
+  const allowCod = productPaymentModes.includes("cod");
+  const allowWhatsapp = productPaymentModes.includes("whatsapp");
+  const isWhatsappOnly = allowWhatsapp && !allowOnline && !allowCod;
 
   useEffect(() => {
     useStore.getState().view(p.id);
@@ -495,60 +507,115 @@ function ProductPage() {
             </div>
           )}
 
-          <div className="mt-7 flex flex-wrap items-center gap-2.5">
-            <div className="flex h-12 items-center rounded-full border border-border bg-card">
+          <div className="mt-7 space-y-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              {!isWhatsappOnly && (
+                <>
+                  <div className="flex h-12 items-center rounded-full border border-border bg-card">
+                    <button
+                      onClick={() => setQty((q) => Math.max(1, q - 1))}
+                      aria-label="Decrease"
+                      className="grid h-12 w-10 place-items-center text-muted-foreground hover:text-foreground"
+                    >
+                      <Minus className="h-4 w-4" />
+                    </button>
+                    <span className="w-7 text-center text-sm font-bold">{qty}</span>
+                    <button
+                      onClick={() =>
+                        setQty((q) => Math.min(Math.min(10, Math.max(1, activeStock)), q + 1))
+                      }
+                      disabled={out || qty >= Math.min(10, activeStock)}
+                      aria-label="Increase"
+                      className="grid h-12 w-10 place-items-center text-muted-foreground hover:text-foreground disabled:opacity-40"
+                    >
+                      <Plus className="h-4 w-4" />
+                    </button>
+                  </div>
+                  <button
+                    disabled={out}
+                    onClick={() => {
+                      useStore.getState().add(p.id, qty, variant, activeStock);
+                      toast.success("Added to bag", { description: `${p.name} · ${variant}` });
+                    }}
+                    className="h-12 flex-1 rounded-full bg-navy text-sm font-semibold text-pearl shadow-sm transition hover:bg-navy-soft disabled:opacity-50"
+                  >
+                    {out ? "Sold out" : "Add to bag"}
+                  </button>
+                  <button
+                    disabled={out}
+                    onClick={() => {
+                      useStore.getState().add(p.id, qty, variant, activeStock);
+                      navigate({ to: "/checkout" });
+                    }}
+                    className="shimmer h-12 flex-1 rounded-full bg-gold-gradient text-sm font-bold text-gold-foreground shadow-gold disabled:opacity-50"
+                  >
+                    Buy now
+                  </button>
+                </>
+              )}
+
+              {isWhatsappOnly && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setWaName(user?.fullName || "");
+                    setWaModalOpen(true);
+                  }}
+                  className="inline-flex h-12 flex-1 items-center justify-center gap-2 rounded-full bg-[#25D366] px-6 text-sm font-bold text-white shadow-sm transition hover:bg-[#1fb857]"
+                >
+                  <MessageCircle className="h-5 w-5" />
+                  Inquire on WhatsApp
+                </button>
+              )}
+
               <button
-                onClick={() => setQty((q) => Math.max(1, q - 1))}
-                aria-label="Decrease"
-                className="grid h-12 w-10 place-items-center text-muted-foreground hover:text-foreground"
+                onClick={() => {
+                  const on = useStore.getState().toggleWish(p.id);
+                  if (user?.id && user.id !== "usr_demo_01") {
+                    void toggleWishlistFn({ data: { userId: user.id, productId: p.id, add: on } }).catch(
+                      () => {},
+                    );
+                  }
+                  toast(on ? "Saved to wishlist" : "Removed from wishlist");
+                }}
+                aria-label="Wishlist"
+                className="grid h-12 w-12 shrink-0 place-items-center rounded-full border border-border bg-card transition hover:border-gold"
               >
-                <Minus className="h-4 w-4" />
-              </button>
-              <span className="w-7 text-center text-sm font-bold">{qty}</span>
-              <button
-                onClick={() => setQty((q) => Math.min(Math.min(10, Math.max(1, activeStock)), q + 1))}
-                disabled={out || qty >= Math.min(10, activeStock)}
-                aria-label="Increase"
-                className="grid h-12 w-10 place-items-center text-muted-foreground hover:text-foreground disabled:opacity-40"
-              >
-                <Plus className="h-4 w-4" />
+                <Heart className={cn("h-5 w-5", wished && "fill-sale text-sale")} />
               </button>
             </div>
-            <button
-              disabled={out}
-              onClick={() => {
-                useStore.getState().add(p.id, qty, variant, activeStock);
-                toast.success("Added to bag", { description: `${p.name} · ${variant}` });
-              }}
-              className="h-12 flex-1 rounded-full bg-navy text-sm font-semibold text-pearl shadow-sm transition hover:bg-navy-soft disabled:opacity-50"
-            >
-              {out ? "Sold out" : "Add to bag"}
-            </button>
-            <button
-              disabled={out}
-              onClick={() => {
-                useStore.getState().add(p.id, qty, variant, activeStock);
-                navigate({ to: "/checkout" });
-              }}
-              className="shimmer h-12 flex-1 rounded-full bg-gold-gradient text-sm font-bold text-gold-foreground shadow-gold disabled:opacity-50"
-            >
-              Buy now
-            </button>
-            <button
-              onClick={() => {
-                const on = useStore.getState().toggleWish(p.id);
-                if (user?.id && user.id !== "usr_demo_01") {
-                  void toggleWishlistFn({ data: { userId: user.id, productId: p.id, add: on } }).catch(
-                    () => {},
-                  );
-                }
-                toast(on ? "Saved to wishlist" : "Removed from wishlist");
-              }}
-              aria-label="Wishlist"
-              className="grid h-12 w-12 shrink-0 place-items-center rounded-full border border-border bg-card transition hover:border-gold"
-            >
-              <Heart className={cn("h-5 w-5", wished && "fill-sale text-sale")} />
-            </button>
+
+            {!isWhatsappOnly && allowWhatsapp && (
+              <button
+                type="button"
+                onClick={() => {
+                  setWaName(user?.fullName || "");
+                  setWaModalOpen(true);
+                }}
+                className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-full border border-[#25D366]/60 bg-[#25D366]/10 px-5 text-xs font-bold text-[#128C7E] transition hover:bg-[#25D366]/20"
+              >
+                <MessageCircle className="h-4 w-4" />
+                Inquire on WhatsApp
+              </button>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] font-semibold">
+              {allowOnline && (
+                <span className="rounded-full border border-border bg-card px-2.5 py-0.5 text-muted-foreground">
+                  ✓ Online Payment
+                </span>
+              )}
+              {allowCod && (
+                <span className="rounded-full border border-border bg-card px-2.5 py-0.5 text-muted-foreground">
+                  ✓ Cash on Delivery (COD)
+                </span>
+              )}
+              {allowWhatsapp && (
+                <span className="rounded-full border border-[#25D366]/40 bg-[#25D366]/10 px-2.5 py-0.5 text-[#128C7E]">
+                  ✓ WhatsApp Inquiry
+                </span>
+              )}
+            </div>
           </div>
           <p
             className={cn(
@@ -918,6 +985,151 @@ function ProductPage() {
           ))}
         </div>
       </section>
+      {/* WhatsApp Inquiry Modal */}
+      {waModalOpen && (
+        <div
+          className="fixed inset-0 z-50 grid place-items-center bg-navy/55 p-4 backdrop-blur-sm"
+          onClick={() => setWaModalOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-3xl border border-border bg-card p-6 shadow-luxe"
+          >
+            <div className="mb-4 flex items-start justify-between border-b border-border pb-3">
+              <div>
+                <h3 className="font-display text-2xl">WhatsApp Product Inquiry</h3>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  Connect directly with <b>{vendor?.name || "the Seller"}</b> on WhatsApp
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setWaModalOpen(false)}
+                aria-label="Close"
+                className="grid h-8 w-8 place-items-center rounded-full border border-border hover:border-gold"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mb-4 flex items-center gap-3 rounded-2xl border border-border bg-background/60 p-3 text-xs">
+              <img
+                src={resolveImg(galleryImages[0] || p.image)}
+                alt={p.name}
+                className="h-12 w-12 rounded-xl bg-pearl-gradient object-contain p-1"
+              />
+              <div className="min-w-0">
+                <p className="font-bold text-foreground line-clamp-1">{p.name}</p>
+                <p className="text-muted-foreground">
+                  {variant ? `${variant} · ` : ""}Qty: {qty} · <b className="text-foreground">{inr(activePrice)}</b>
+                </p>
+              </div>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                const cleanName = waName.trim();
+                const cleanPhone = waPhone.replace(/\D/g, "");
+                if (!cleanName) {
+                  toast.error("Please enter your name");
+                  return;
+                }
+                if (cleanPhone.length < 10) {
+                  toast.error("Please enter a valid 10-digit mobile number");
+                  return;
+                }
+                const rawVendorPhone = (p.whatsappNumber || vendor?.phone || "919999999999").replace(
+                  /\D/g,
+                  "",
+                );
+                const waDest =
+                  rawVendorPhone.length === 10
+                    ? `91${rawVendorPhone}`
+                    : rawVendorPhone || "919999999999";
+                const productUrl = typeof window !== "undefined" ? window.location.href : "";
+                const msg = [
+                  `Hello ${vendor?.name || "Seller"}, I am interested in this product on Gujju ni Dukan:`,
+                  ``,
+                  `*Product:* ${p.name}`,
+                  ...(variant ? [`*Selected Option:* ${variant}`] : []),
+                  `*Price:* ${inr(activePrice)}`,
+                  `*Quantity:* ${qty}`,
+                  ...(productUrl ? [`*Link:* ${productUrl}`] : []),
+                  ``,
+                  `*Customer Name:* ${cleanName}`,
+                  `*Customer Mobile:* ${cleanPhone}`,
+                ].join("\n");
+
+                void logWhatsappInquiryFn({
+                  data: {
+                    productId: p.id,
+                    productName: p.name,
+                    vendorId: p.vendorId,
+                    vendorName: vendor?.name || p.brand || p.vendorId,
+                    ...(variant ? { variant } : {}),
+                    quantity: qty,
+                    price: activePrice,
+                    customerName: cleanName,
+                    customerPhone: cleanPhone,
+                    vendorWhatsapp: waDest,
+                  },
+                }).catch(() => {});
+
+                window.open(
+                  `https://wa.me/${waDest}?text=${encodeURIComponent(msg)}`,
+                  "_blank",
+                  "noopener,noreferrer",
+                );
+                toast.success("Redirecting to vendor's WhatsApp...");
+                setWaModalOpen(false);
+              }}
+              className="space-y-4"
+            >
+              <label className="block text-xs">
+                <span className="mb-1.5 block font-semibold text-muted-foreground">
+                  Your Name *
+                </span>
+                <input
+                  value={waName}
+                  onChange={(e) => setWaName(e.target.value)}
+                  placeholder="Enter your full name"
+                  className="w-full rounded-xl border border-border bg-background px-4 py-2.5 text-sm outline-none focus:border-gold"
+                />
+              </label>
+
+              <label className="block text-xs">
+                <span className="mb-1.5 block font-semibold text-muted-foreground">
+                  Your Mobile / WhatsApp Number *
+                </span>
+                <input
+                  value={waPhone}
+                  onChange={(e) => setWaPhone(e.target.value)}
+                  placeholder="10-digit mobile number"
+                  className="w-full rounded-xl border border-border bg-background px-4 py-2.5 font-mono text-sm outline-none focus:border-gold"
+                />
+              </label>
+
+              <div className="flex items-center justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setWaModalOpen(false)}
+                  className="rounded-full border border-border px-5 py-2.5 text-xs font-semibold"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-2 rounded-full bg-[#25D366] px-6 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-[#1fb857]"
+                >
+                  <MessageCircle className="h-4 w-4" />
+                  Continue to WhatsApp
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -32,6 +32,8 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Clock,
+  Crown,
+  MessageCircle,
   Truck,
   XCircle,
 } from "lucide-react";
@@ -67,7 +69,7 @@ import {
 } from "@/lib/admin-analytics";
 import { img, readUploadedImage, resolveCategoryImg, resolveImg } from "@/lib/images";
 import { demoOrders } from "@/lib/demo";
-import { COUPONS, commissionFor } from "@/lib/pricing";
+import { COUPONS, commissionFor, type ExtraProductTier } from "@/lib/pricing";
 import { useStore, type FlashSaleConfig, type PromoBanner } from "@/lib/store";
 import { useCountdown } from "@/lib/use-countdown";
 import { DashShell, Panel, Stat, tableCls } from "@/components/shop/DashShell";
@@ -113,6 +115,13 @@ import {
   fetchCategoriesFn,
   createRazorpayOrderFn,
   verifyRazorpayPaymentFn,
+  fetchSellerPlansFn,
+  saveSellerPlanFn,
+  deleteSellerPlanFn,
+  fetchWhatsappInquiryLogsFn,
+  fetchCategoryBannersFn,
+  saveCategoryBannerFn,
+  deleteCategoryBannerFn,
 } from "@/lib/api";
 import type {
   AdminPlatformStats,
@@ -127,6 +136,9 @@ import type {
   AdminDailyRevenue,
   AdminOrderItemDetail,
   CourierServiceRecord,
+  SellerPlanRecord,
+  WhatsappInquiryLogRecord,
+  CategoryBannerRecord,
 } from "@/lib/marketplace.server";
 
 const items = [
@@ -134,6 +146,8 @@ const items = [
   ["qa", ClipboardCheck, "Product QA"],
   ["customers", Users, "Customers"],
   ["vendors", Store, "Vendors"],
+  ["plans", Crown, "Seller Plans"],
+  ["whatsapp-logs", MessageCircle, "WhatsApp Logs"],
   ["products", Package, "Catalog & Categories"],
   ["orders", ShoppingCart, "Orders"],
   ["payments", CreditCard, "Payments"],
@@ -322,6 +336,50 @@ function Admin() {
   const [prodSearch, setProdSearch] = useState("");
   const [prodCatFilter, setProdCatFilter] = useState("all");
   const [prodVendorFilter, setProdVendorFilter] = useState("all");
+  const [sellerPlans, setSellerPlans] = useState<SellerPlanRecord[]>([]);
+  const [editingPlanId, setEditingPlanId] = useState<string | null>(null);
+  const [savingPlan, setSavingPlan] = useState(false);
+  const [planForm, setPlanForm] = useState<{
+    name: string;
+    price: string;
+    durationDays: string;
+    baseProductLimit: string;
+    isFixedLimit: boolean;
+    allowExtraProducts: boolean;
+    extraTiers: ExtraProductTier[];
+    isDefault: boolean;
+    isActive: boolean;
+    description: string;
+  }>({
+    name: "",
+    price: "100",
+    durationDays: "30",
+    baseProductLimit: "5",
+    isFixedLimit: true,
+    allowExtraProducts: false,
+    extraTiers: [
+      { minQty: 6, maxQty: 10, pricePerProduct: 5 },
+      { minQty: 11, maxQty: 50, pricePerProduct: 4 },
+    ],
+    isDefault: false,
+    isActive: true,
+    description: "",
+  });
+  const [waLogs, setWaLogs] = useState<WhatsappInquiryLogRecord[]>([]);
+  const [waSearch, setWaSearch] = useState("");
+  const [catBanners, setCatBanners] = useState<CategoryBannerRecord[]>([]);
+  const [editingCatBannerId, setEditingCatBannerId] = useState<string | null>(null);
+  const [savingCatBanner, setSavingCatBanner] = useState(false);
+  const [catBannerForm, setCatBannerForm] = useState({
+    categoryId: "fashion",
+    title: "",
+    subtitle: "",
+    image: "",
+    ctaText: "Explore Now",
+    redirectUrl: "/deals",
+    displayOrder: "0",
+    isActive: true,
+  });
   const [catalogSubTab, setCatalogSubTab] = useState<"products" | "categories">("products");
   const [catSearch, setCatSearch] = useState("");
   const [catModal, setCatModal] = useState<{
@@ -383,12 +441,18 @@ function Admin() {
       // Always fetch ALL vendor products via isolated endpoint so QA never breaks on unrelated SQL queries
       const allProdsPromise = fetchAllAdminProductsFn().catch(() => []);
       const couriersPromise = fetchCourierServicesFn().catch(() => []);
-      const [res, isolatedProds, courierList] = await Promise.all([
+      const [res, isolatedProds, courierList, plansList, logsList, cbList] = await Promise.all([
         getAdminConsoleDataFn().catch(() => null),
         allProdsPromise,
         couriersPromise,
+        fetchSellerPlansFn().catch(() => []),
+        fetchWhatsappInquiryLogsFn().catch(() => []),
+        fetchCategoryBannersFn().catch(() => []),
       ]);
       if (courierList.length > 0) setCouriers(courierList);
+      setSellerPlans(plansList);
+      setWaLogs(logsList);
+      setCatBanners(cbList);
       if (isolatedProds.length > 0) {
         setDbProducts(isolatedProds);
       }
@@ -434,6 +498,18 @@ function Admin() {
           if (list.length > 0) setDbProducts(list);
         })
         .catch(() => { });
+    } else if (tab === "plans") {
+      void fetchSellerPlansFn()
+        .then((list) => setSellerPlans(list))
+        .catch(() => {});
+    } else if (tab === "whatsapp-logs") {
+      void fetchWhatsappInquiryLogsFn()
+        .then((list) => setWaLogs(list))
+        .catch(() => {});
+    } else if (tab === "banners") {
+      void fetchCategoryBannersFn()
+        .then((list) => setCatBanners(list))
+        .catch(() => {});
     } else if (tab === "customers" || tab === "vendors" || tab === "orders") {
       void loadAdminData();
     }
@@ -5039,6 +5115,573 @@ function Admin() {
         </div>
       )}
 
+      {tab === "plans" && (
+        <div className="space-y-6">
+          <div className="grid gap-6 lg:grid-cols-[1.1fr_1fr]">
+            <Panel title={editingPlanId ? "Edit Seller Plan" : "Create Dynamic Seller Plan"}>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!planForm.name.trim()) {
+                    toast.error("Enter a plan name");
+                    return;
+                  }
+                  setSavingPlan(true);
+                  const res = await saveSellerPlanFn({
+                    data: {
+                      ...(editingPlanId ? { id: editingPlanId } : {}),
+                      name: planForm.name.trim(),
+                      price: Math.max(0, Number(planForm.price) || 0),
+                      durationDays: Math.max(1, Number(planForm.durationDays) || 30),
+                      baseProductLimit: Math.max(1, Number(planForm.baseProductLimit) || 5),
+                      isFixedLimit: planForm.isFixedLimit,
+                      allowExtraProducts: planForm.allowExtraProducts,
+                      extraTiers: planForm.allowExtraProducts ? planForm.extraTiers : [],
+                      isDefault: planForm.isDefault,
+                      isActive: planForm.isActive,
+                      description: planForm.description.trim(),
+                    },
+                  });
+                  setSavingPlan(false);
+                  if (res.success && res.plan) {
+                    const freshPlans = await fetchSellerPlansFn().catch(() => []);
+                    setSellerPlans(freshPlans);
+                    setEditingPlanId(null);
+                    setPlanForm({
+                      name: "",
+                      price: "100",
+                      durationDays: "30",
+                      baseProductLimit: "5",
+                      isFixedLimit: true,
+                      allowExtraProducts: false,
+                      extraTiers: [
+                        { minQty: 6, maxQty: 10, pricePerProduct: 5 },
+                        { minQty: 11, maxQty: 50, pricePerProduct: 4 },
+                      ],
+                      isDefault: false,
+                      isActive: true,
+                      description: "",
+                    });
+                    toast.success(`Saved plan: ${res.plan.name}`);
+                  } else {
+                    toast.error("Could not save seller plan");
+                  }
+                }}
+                className="space-y-4 text-xs"
+              >
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="block">
+                    <span className="mb-1 block font-semibold text-muted-foreground">Plan Name *</span>
+                    <input
+                      value={planForm.name}
+                      onChange={(e) => setPlanForm({ ...planForm, name: e.target.value })}
+                      placeholder="e.g. Base Plan or Pro Growth Plan"
+                      className="w-full rounded-xl border border-border bg-background px-3.5 py-2 text-xs outline-none focus:border-gold"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block font-semibold text-muted-foreground">Price (₹) *</span>
+                    <input
+                      type="number"
+                      min={0}
+                      value={planForm.price}
+                      onChange={(e) => setPlanForm({ ...planForm, price: e.target.value })}
+                      className="w-full rounded-xl border border-border bg-background px-3.5 py-2 text-xs outline-none focus:border-gold"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block font-semibold text-muted-foreground">
+                      Duration (Days) *
+                    </span>
+                    <input
+                      type="number"
+                      min={1}
+                      value={planForm.durationDays}
+                      onChange={(e) => setPlanForm({ ...planForm, durationDays: e.target.value })}
+                      className="w-full rounded-xl border border-border bg-background px-3.5 py-2 text-xs outline-none focus:border-gold"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block font-semibold text-muted-foreground">
+                      Included Product Limit *
+                    </span>
+                    <input
+                      type="number"
+                      min={1}
+                      value={planForm.baseProductLimit}
+                      onChange={(e) =>
+                        setPlanForm({ ...planForm, baseProductLimit: e.target.value })
+                      }
+                      className="w-full rounded-xl border border-border bg-background px-3.5 py-2 text-xs outline-none focus:border-gold"
+                    />
+                  </label>
+                </div>
+
+                <label className="block">
+                  <span className="mb-1 block font-semibold text-muted-foreground">Description</span>
+                  <input
+                    value={planForm.description}
+                    onChange={(e) => setPlanForm({ ...planForm, description: e.target.value })}
+                    placeholder="Short description shown to sellers"
+                    className="w-full rounded-xl border border-border bg-background px-3.5 py-2 text-xs outline-none focus:border-gold"
+                  />
+                </label>
+
+                <div className="space-y-3">
+                  <span className="block text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                    1. Product Slot Behavior *
+                  </span>
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={() => setPlanForm({ ...planForm, isFixedLimit: true })}
+                      className={cn(
+                        "rounded-2xl border p-3.5 text-left transition",
+                        planForm.isFixedLimit
+                          ? "border-navy bg-navy/[0.04] ring-1 ring-navy/20"
+                          : "border-border bg-background hover:border-gold",
+                      )}
+                    >
+                      <div className="flex items-center justify-between">
+                        <b className="text-xs text-foreground">Fixed Limit (Starter)</b>
+                        <span
+                          className={cn(
+                            "h-3.5 w-3.5 rounded-full border-2",
+                            planForm.isFixedLimit ? "border-navy bg-gold" : "border-muted-foreground",
+                          )}
+                        />
+                      </div>
+                      <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+                        Out-of-stock products still occupy a slot until the next monthly renewal.
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setPlanForm({ ...planForm, isFixedLimit: false })}
+                      className={cn(
+                        "rounded-2xl border p-3.5 text-left transition",
+                        !planForm.isFixedLimit
+                          ? "border-navy bg-navy/[0.04] ring-1 ring-navy/20"
+                          : "border-border bg-background hover:border-gold",
+                      )}
+                    >
+                      <div className="flex items-center justify-between">
+                        <b className="text-xs text-foreground">Replaceable Slots (Pro)</b>
+                        <span
+                          className={cn(
+                            "h-3.5 w-3.5 rounded-full border-2",
+                            !planForm.isFixedLimit ? "border-navy bg-gold" : "border-muted-foreground",
+                          )}
+                        />
+                      </div>
+                      <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
+                        Out-of-stock products free up their slot so sellers can replace or restock anytime.
+                      </p>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="space-y-2.5 rounded-2xl border border-border bg-background/60 p-3.5">
+                  <span className="block text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                    2. Add-ons &amp; Visibility
+                  </span>
+                  <label className="flex items-start gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={planForm.allowExtraProducts}
+                      onChange={(e) =>
+                        setPlanForm({ ...planForm, allowExtraProducts: e.target.checked })
+                      }
+                      className="mt-0.5 h-4 w-4 accent-gold"
+                    />
+                    <span>
+                      <b className="block text-foreground">Allow Extra Product Slots (Tiered Pricing)</b>
+                      <span className="text-[11px] text-muted-foreground">
+                        Lets sellers purchase additional product slots beyond the base limit at per-product rates.
+                      </span>
+                    </span>
+                  </label>
+
+                  <div className="flex flex-wrap gap-6 pt-1">
+                    <label className="flex items-center gap-2 cursor-pointer font-semibold">
+                      <input
+                        type="checkbox"
+                        checked={planForm.isDefault}
+                        onChange={(e) => setPlanForm({ ...planForm, isDefault: e.target.checked })}
+                        className="h-4 w-4 accent-gold"
+                      />
+                      Default Plan for New Vendors
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer font-semibold">
+                      <input
+                        type="checkbox"
+                        checked={planForm.isActive}
+                        onChange={(e) => setPlanForm({ ...planForm, isActive: e.target.checked })}
+                        className="h-4 w-4 accent-gold"
+                      />
+                      Active (Visible to Sellers)
+                    </label>
+                  </div>
+                </div>
+
+                {planForm.allowExtraProducts && (
+                  <div className="space-y-2.5 rounded-2xl border border-gold/40 bg-[#faf6ef] p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="font-bold text-navy">Extra Product Tiered Pricing</span>
+                        <p className="text-[10px] text-muted-foreground">
+                          Example: Products 6–10 at ₹5/product, Products 11–50 at ₹4/product
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const last = planForm.extraTiers[planForm.extraTiers.length - 1];
+                          const nextMin = last ? (last.maxQty ? last.maxQty + 1 : last.minQty + 10) : 6;
+                          setPlanForm({
+                            ...planForm,
+                            extraTiers: [
+                              ...planForm.extraTiers,
+                              { minQty: nextMin, maxQty: nextMin + 19, pricePerProduct: 4 },
+                            ],
+                          });
+                        }}
+                        className="inline-flex items-center gap-1 rounded-full bg-navy px-3 py-1 text-[11px] font-semibold text-pearl"
+                      >
+                        <Plus className="h-3 w-3" /> Add Tier
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-[1fr_1fr_1fr_32px] gap-2 px-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                      <span>From Product #</span>
+                      <span>To Product # (blank = ∞)</span>
+                      <span>Rate (₹ / product)</span>
+                      <span />
+                    </div>
+
+                    {planForm.extraTiers.map((tier, idx) => (
+                      <div key={idx} className="grid grid-cols-[1fr_1fr_1fr_32px] items-center gap-2">
+                        <input
+                          type="number"
+                          min={1}
+                          value={tier.minQty}
+                          onChange={(e) =>
+                            setPlanForm({
+                              ...planForm,
+                              extraTiers: planForm.extraTiers.map((t, j) =>
+                                j === idx ? { ...t, minQty: Number(e.target.value) || 1 } : t,
+                              ),
+                            })
+                          }
+                          placeholder="e.g. 6"
+                          className="rounded-lg border border-border bg-card px-2.5 py-1.5 font-mono text-xs"
+                        />
+                        <input
+                          type="number"
+                          min={1}
+                          value={tier.maxQty ?? ""}
+                          onChange={(e) =>
+                            setPlanForm({
+                              ...planForm,
+                              extraTiers: planForm.extraTiers.map((t, j) =>
+                                j === idx
+                                  ? {
+                                      ...t,
+                                      maxQty: e.target.value ? Number(e.target.value) : null,
+                                    }
+                                  : t,
+                              ),
+                            })
+                          }
+                          placeholder="To # (blank = +)"
+                          className="rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs"
+                        />
+                        <input
+                          type="number"
+                          min={0}
+                          value={tier.pricePerProduct}
+                          onChange={(e) =>
+                            setPlanForm({
+                              ...planForm,
+                              extraTiers: planForm.extraTiers.map((t, j) =>
+                                j === idx
+                                  ? { ...t, pricePerProduct: Number(e.target.value) || 0 }
+                                  : t,
+                              ),
+                            })
+                          }
+                          placeholder="₹ / product"
+                          className="rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPlanForm({
+                              ...planForm,
+                              extraTiers: planForm.extraTiers.filter((_, j) => j !== idx),
+                            })
+                          }
+                          className="rounded-lg p-1.5 text-sale hover:bg-sale/10"
+                          aria-label="Remove tier"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Live Plan Preview */}
+                <div className="rounded-2xl border border-border bg-pearl-gradient/60 p-3.5 text-[11px]">
+                  <span className="font-bold uppercase tracking-wider text-muted-foreground">
+                    Live Plan Summary
+                  </span>
+                  <p className="mt-1 font-semibold text-foreground">
+                    {planForm.name.trim() || "Untitled Plan"} —{" "}
+                    <span className="text-navy">{inr(Number(planForm.price) || 0)}</span> for{" "}
+                    <b>{planForm.durationDays || 30} days</b> ·{" "}
+                    <b>{planForm.baseProductLimit || 5}</b> products (
+                    {planForm.isFixedLimit ? "Fixed limit" : "Replace out-of-stock"})
+                  </p>
+                  <p className="mt-0.5 text-muted-foreground">
+                    {planForm.allowExtraProducts && planForm.extraTiers.length > 0
+                      ? `Extra slots: ${planForm.extraTiers
+                          .map((t) => `${t.minQty}–${t.maxQty ?? "+"} @ ₹${t.pricePerProduct}/prod`)
+                          .join(" · ")}`
+                      : "Extra product add-ons: Disabled"}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="submit"
+                    disabled={savingPlan}
+                    className="rounded-full bg-gold-gradient px-6 py-2.5 text-xs font-bold text-navy shadow-gold disabled:opacity-50"
+                  >
+                    {savingPlan ? "Saving..." : editingPlanId ? "Update Plan" : "Create Plan"}
+                  </button>
+                  {editingPlanId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingPlanId(null);
+                        setPlanForm({
+                          name: "",
+                          price: "100",
+                          durationDays: "30",
+                          baseProductLimit: "5",
+                          isFixedLimit: true,
+                          allowExtraProducts: false,
+                          extraTiers: [
+                            { minQty: 6, maxQty: 10, pricePerProduct: 5 },
+                            { minQty: 11, maxQty: 50, pricePerProduct: 4 },
+                          ],
+                          isDefault: false,
+                          isActive: true,
+                          description: "",
+                        });
+                      }}
+                      className="rounded-full border border-border px-4 py-2.5 text-xs font-semibold"
+                    >
+                      Cancel Edit
+                    </button>
+                  )}
+                </div>
+              </form>
+            </Panel>
+
+            <Panel title={`Active & Configured Plans (${sellerPlans.length})`}>
+              <div className="space-y-3">
+                {sellerPlans.map((pl) => (
+                  <div
+                    key={pl.id}
+                    className="rounded-2xl border border-border bg-card p-4 text-xs"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <h4 className="font-display text-lg text-foreground">{pl.name}</h4>
+                          {pl.isDefault && (
+                            <span className="rounded-full bg-gold/20 px-2 py-0.5 text-[10px] font-bold text-gold-deep">
+                              Default
+                            </span>
+                          )}
+                          <span
+                            className={cn(
+                              "rounded-full px-2 py-0.5 text-[10px] font-semibold",
+                              pl.isActive
+                                ? "bg-emerald-500/15 text-emerald-700"
+                                : "bg-muted text-muted-foreground",
+                            )}
+                          >
+                            {pl.isActive ? "Active" : "Inactive"}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 font-semibold text-navy">
+                          {inr(pl.price)} / {pl.durationDays} days · {pl.baseProductLimit} products
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingPlanId(pl.id);
+                            setPlanForm({
+                              name: pl.name,
+                              price: String(pl.price),
+                              durationDays: String(pl.durationDays),
+                              baseProductLimit: String(pl.baseProductLimit),
+                              isFixedLimit: pl.isFixedLimit,
+                              allowExtraProducts: pl.allowExtraProducts,
+                              extraTiers: pl.extraTiers,
+                              isDefault: pl.isDefault,
+                              isActive: pl.isActive,
+                              description: pl.description,
+                            });
+                          }}
+                          className="rounded-lg border border-border p-1.5 hover:border-gold"
+                          aria-label="Edit plan"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const ok = await deleteSellerPlanFn({ data: pl.id });
+                            if (ok) {
+                              setSellerPlans((prev) => prev.filter((x) => x.id !== pl.id));
+                              toast.success(`Deleted ${pl.name}`);
+                            }
+                          }}
+                          className="rounded-lg border border-border p-1.5 text-sale hover:bg-sale/10"
+                          aria-label="Delete plan"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                    {pl.description && (
+                      <p className="mt-2 text-muted-foreground">{pl.description}</p>
+                    )}
+                    <div className="mt-3 space-y-1.5 border-t border-border pt-2.5 text-[11px]">
+                      <p className="flex items-center gap-1.5 text-foreground">
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                        {pl.isFixedLimit
+                          ? `Fixed ${pl.baseProductLimit}-product cap (out-of-stock counts)`
+                          : `Replaceable ${pl.baseProductLimit}-product slots (out-of-stock freed)`}
+                      </p>
+                      <p className="flex items-center gap-1.5 text-foreground">
+                        {pl.allowExtraProducts ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                        ) : (
+                          <XCircle className="h-3.5 w-3.5 text-muted-foreground" />
+                        )}
+                        {pl.allowExtraProducts
+                          ? "Extra product add-ons enabled"
+                          : "No extra product add-ons (must upgrade)"}
+                      </p>
+                    </div>
+                    {pl.allowExtraProducts && pl.extraTiers.length > 0 && (
+                      <div className="mt-2.5 flex flex-wrap gap-1.5">
+                        {pl.extraTiers.map((t, i) => (
+                          <span
+                            key={i}
+                            className="rounded-lg border border-gold/40 bg-[#faf6ef] px-2.5 py-1 font-mono text-[10px] font-semibold text-navy"
+                          >
+                            Products {t.minQty}–{t.maxQty ?? "+"} → {inr(t.pricePerProduct)}/product
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </Panel>
+          </div>
+        </div>
+      )}
+
+      {tab === "whatsapp-logs" && (
+        <Panel title={`WhatsApp Product Inquiry Logs (${waLogs.length})`}>
+          <div className="mb-4 flex flex-wrap items-center gap-3">
+            <div className="relative flex-1 min-w-[220px] max-w-sm">
+              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <input
+                value={waSearch}
+                onChange={(e) => setWaSearch(e.target.value)}
+                placeholder="Search customer, phone, product, or vendor..."
+                className="w-full rounded-xl border border-border bg-background py-2 pl-9 pr-3 text-xs"
+              />
+            </div>
+          </div>
+          {waLogs.length ? (
+            <div className="overflow-x-auto">
+              <table className={tableCls}>
+                <thead>
+                  <tr>
+                    <th>Date &amp; Time</th>
+                    <th>Customer</th>
+                    <th>Product</th>
+                    <th>Qty / Price</th>
+                    <th>Vendor</th>
+                    <th>Vendor WhatsApp</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {waLogs
+                    .filter(
+                      (l) =>
+                        !waSearch.trim() ||
+                        (
+                          l.customerName +
+                          " " +
+                          l.customerPhone +
+                          " " +
+                          l.productName +
+                          " " +
+                          l.vendorName
+                        )
+                          .toLowerCase()
+                          .includes(waSearch.toLowerCase()),
+                    )
+                    .map((l) => (
+                      <tr key={l.id}>
+                        <td className="font-mono text-[11px] text-muted-foreground">
+                          {l.createdAt}
+                        </td>
+                        <td>
+                          <p className="font-semibold text-foreground">{l.customerName}</p>
+                          <p className="font-mono text-[11px] text-muted-foreground">
+                            {l.customerPhone}
+                          </p>
+                        </td>
+                        <td>
+                          <p className="font-medium line-clamp-1">{l.productName}</p>
+                          {l.variant && (
+                            <p className="text-[11px] text-muted-foreground">{l.variant}</p>
+                          )}
+                        </td>
+                        <td className="text-xs">
+                          <b>{l.quantity}</b> × {inr(l.price)}
+                        </td>
+                        <td className="font-medium">{l.vendorName}</td>
+                        <td className="font-mono text-[11px] text-[#128C7E]">
+                          +{l.vendorWhatsapp}
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <div className="py-12 text-center text-sm text-muted-foreground">
+              No WhatsApp product inquiries logged yet.
+            </div>
+          )}
+        </Panel>
+      )}
+
       {tab === "banners" && (
         <div className="space-y-6">
           <div className="grid gap-6 lg:grid-cols-2">
@@ -5395,6 +6038,331 @@ function Admin() {
               ))}
             </div>
           </Panel>
+
+          {/* Category Page Banners (Rotational Carousel) */}
+          <div className="grid gap-6 lg:grid-cols-2">
+            <Panel
+              title={
+                editingCatBannerId
+                  ? "Edit Category Page Banner"
+                  : "Add Category Page Banner (Rotational)"
+              }
+            >
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!catBannerForm.image.trim()) {
+                    toast.error("Please upload a category banner image or enter an image URL");
+                    return;
+                  }
+                  setSavingCatBanner(true);
+                  const res = await saveCategoryBannerFn({
+                    data: {
+                      ...(editingCatBannerId ? { id: editingCatBannerId } : {}),
+                      categoryId: catBannerForm.categoryId,
+                      title: catBannerForm.title.trim(),
+                      subtitle: catBannerForm.subtitle.trim(),
+                      image: catBannerForm.image.trim(),
+                      ctaText: catBannerForm.ctaText.trim(),
+                      redirectUrl: catBannerForm.redirectUrl.trim(),
+                      displayOrder: Number(catBannerForm.displayOrder) || 0,
+                      isActive: catBannerForm.isActive,
+                    },
+                  });
+                  setSavingCatBanner(false);
+                  if (res.success) {
+                    const fresh = await fetchCategoryBannersFn().catch(() => []);
+                    setCatBanners(fresh);
+                    toast.success(
+                      editingCatBannerId
+                        ? "Category banner updated!"
+                        : "Category banner added! Multiple banners auto-rotate on the category page.",
+                    );
+                    setEditingCatBannerId(null);
+                    setCatBannerForm({
+                      categoryId: catBannerForm.categoryId,
+                      title: "",
+                      subtitle: "",
+                      image: "",
+                      ctaText: "Explore Now",
+                      redirectUrl: "/deals",
+                      displayOrder: "0",
+                      isActive: true,
+                    });
+                  } else {
+                    toast.error("Could not save category banner");
+                  }
+                }}
+                className="space-y-4 text-xs"
+              >
+                <div className="rounded-2xl border border-gold/40 bg-[#faf6ef] p-3 text-[11px]">
+                  <b className="text-navy">Recommended Banner Size:</b>{" "}
+                  <span className="font-mono font-semibold text-foreground">
+                    1380 × 280 px (Wide 5:1 Landscape)
+                  </span>
+                  <p className="mt-0.5 text-muted-foreground">
+                    When a category has 1+ custom banners, they automatically rotate alongside the category hero every 5 seconds with arrow &amp; dot controls.
+                  </p>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="block">
+                    <span className="mb-1 block font-semibold text-muted-foreground">
+                      Target Category *
+                    </span>
+                    <select
+                      value={catBannerForm.categoryId}
+                      onChange={(e) =>
+                        setCatBannerForm({ ...catBannerForm, categoryId: e.target.value })
+                      }
+                      className="w-full rounded-xl border border-border bg-background px-3.5 py-2 text-xs font-medium"
+                    >
+                      <option value="all">All Shop (/shop)</option>
+                      {(dbCategories.length > 0 ? dbCategories : catalogCategories).map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block font-semibold text-muted-foreground">
+                      Display Order
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      value={catBannerForm.displayOrder}
+                      onChange={(e) =>
+                        setCatBannerForm({ ...catBannerForm, displayOrder: e.target.value })
+                      }
+                      className="w-full rounded-xl border border-border bg-background px-3.5 py-2 text-xs"
+                    />
+                  </label>
+                </div>
+
+                <div className="flex flex-wrap items-end gap-2">
+                  <label className="min-w-[200px] flex-1">
+                    <span className="mb-1 block font-semibold text-muted-foreground">
+                      Banner Image URL *
+                    </span>
+                    <input
+                      value={catBannerForm.image}
+                      onChange={(e) => setCatBannerForm({ ...catBannerForm, image: e.target.value })}
+                      placeholder="https://... or upload 1380×280 image"
+                      className="w-full rounded-xl border border-border bg-background px-3.5 py-2 text-xs"
+                    />
+                  </label>
+                  <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-border bg-muted/50 px-4 py-2 text-xs font-semibold hover:bg-muted">
+                    <Upload className="h-4 w-4" />
+                    Upload Image
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        try {
+                          const dataUrl = await readUploadedImage(f, 1600);
+                          setCatBannerForm((prev) => ({ ...prev, image: dataUrl }));
+                          toast.success("Banner image uploaded");
+                        } catch {
+                          toast.error("Could not read image file");
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="block">
+                    <span className="mb-1 block font-semibold text-muted-foreground">
+                      Headline Title (optional)
+                    </span>
+                    <input
+                      value={catBannerForm.title}
+                      onChange={(e) => setCatBannerForm({ ...catBannerForm, title: e.target.value })}
+                      placeholder="e.g. Festive Silk Edit"
+                      className="w-full rounded-xl border border-border bg-background px-3.5 py-2 text-xs"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block font-semibold text-muted-foreground">
+                      Subtitle (optional)
+                    </span>
+                    <input
+                      value={catBannerForm.subtitle}
+                      onChange={(e) =>
+                        setCatBannerForm({ ...catBannerForm, subtitle: e.target.value })
+                      }
+                      placeholder="e.g. Flat 40% off curated styles"
+                      className="w-full rounded-xl border border-border bg-background px-3.5 py-2 text-xs"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block font-semibold text-muted-foreground">
+                      Button Text (optional)
+                    </span>
+                    <input
+                      value={catBannerForm.ctaText}
+                      onChange={(e) =>
+                        setCatBannerForm({ ...catBannerForm, ctaText: e.target.value })
+                      }
+                      placeholder="Explore Now"
+                      className="w-full rounded-xl border border-border bg-background px-3.5 py-2 text-xs"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block font-semibold text-muted-foreground">
+                      Redirect URL (optional)
+                    </span>
+                    <input
+                      value={catBannerForm.redirectUrl}
+                      onChange={(e) =>
+                        setCatBannerForm({ ...catBannerForm, redirectUrl: e.target.value })
+                      }
+                      placeholder="/shop?cat=fashion or /deals"
+                      className="w-full rounded-xl border border-border bg-background px-3.5 py-2 text-xs"
+                    />
+                  </label>
+                </div>
+
+                <label className="flex items-center gap-2 cursor-pointer font-semibold">
+                  <input
+                    type="checkbox"
+                    checked={catBannerForm.isActive}
+                    onChange={(e) =>
+                      setCatBannerForm({ ...catBannerForm, isActive: e.target.checked })
+                    }
+                    className="h-4 w-4 accent-gold"
+                  />
+                  Active (Visible on Category Page)
+                </label>
+
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="submit"
+                    disabled={savingCatBanner}
+                    className="rounded-full bg-gold-gradient px-6 py-2.5 text-xs font-bold text-navy shadow-gold disabled:opacity-50"
+                  >
+                    {savingCatBanner
+                      ? "Saving..."
+                      : editingCatBannerId
+                        ? "Update Category Banner"
+                        : "Add Category Banner"}
+                  </button>
+                  {editingCatBannerId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingCatBannerId(null);
+                        setCatBannerForm({
+                          categoryId: "fashion",
+                          title: "",
+                          subtitle: "",
+                          image: "",
+                          ctaText: "Explore Now",
+                          redirectUrl: "/deals",
+                          displayOrder: "0",
+                          isActive: true,
+                        });
+                      }}
+                      className="rounded-full border border-border px-4 py-2.5 text-xs font-semibold"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                </div>
+              </form>
+            </Panel>
+
+            <Panel title={`Configured Category Banners (${catBanners.length})`}>
+              {catBanners.length ? (
+                <div className="space-y-3">
+                  {catBanners.map((cb) => (
+                    <div
+                      key={cb.id}
+                      className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-card p-3 text-xs"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <img
+                          src={resolveImg(cb.image)}
+                          alt={cb.title || cb.categoryId}
+                          className="h-14 w-28 shrink-0 rounded-xl bg-navy-gradient object-cover"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="rounded-full bg-navy px-2 py-0.5 text-[10px] font-bold uppercase text-pearl">
+                              {cb.categoryId}
+                            </span>
+                            <span
+                              className={cn(
+                                "rounded-full px-2 py-0.5 text-[10px] font-semibold",
+                                cb.isActive
+                                  ? "bg-emerald-500/15 text-emerald-700"
+                                  : "bg-muted text-muted-foreground",
+                              )}
+                            >
+                              {cb.isActive ? "Active" : "Hidden"}
+                            </span>
+                          </div>
+                          <p className="mt-1 font-bold text-foreground truncate">
+                            {cb.title || "(Image-only banner)"}
+                          </p>
+                          {cb.subtitle && (
+                            <p className="text-[11px] text-muted-foreground truncate">
+                              {cb.subtitle}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingCatBannerId(cb.id);
+                            setCatBannerForm({
+                              categoryId: cb.categoryId,
+                              title: cb.title,
+                              subtitle: cb.subtitle,
+                              image: cb.image,
+                              ctaText: cb.ctaText,
+                              redirectUrl: cb.redirectUrl,
+                              displayOrder: String(cb.displayOrder),
+                              isActive: cb.isActive,
+                            });
+                          }}
+                          className="rounded-lg border border-border p-1.5 hover:border-gold"
+                          aria-label="Edit category banner"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const ok = await deleteCategoryBannerFn({ data: cb.id });
+                            if (ok) {
+                              setCatBanners((prev) => prev.filter((x) => x.id !== cb.id));
+                              toast.success("Category banner deleted");
+                            }
+                          }}
+                          className="rounded-lg border border-border p-1.5 text-sale hover:bg-sale/10"
+                          aria-label="Delete category banner"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="py-12 text-center text-xs text-muted-foreground">
+                  No custom category banners added yet. Add one on the left (recommended 1380 × 280 px) to enable rotational banners on any category page.
+                </div>
+              )}
+            </Panel>
+          </div>
         </div>
       )}
 

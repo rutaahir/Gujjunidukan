@@ -49,6 +49,17 @@ import {
   sendVendorPasswordOtpInDb,
   resetVendorPasswordWithOtpInDb,
   updateVendorRegistrationDetailsInDb,
+  getSellerPlansInDb,
+  saveSellerPlanInDb,
+  deleteSellerPlanInDb,
+  getVendorPlanStatusInDb,
+  subscribeVendorPlanInDb,
+  purchaseVendorExtraSlotsInDb,
+  logWhatsappInquiryInDb,
+  getWhatsappInquiryLogsInDb,
+  getCategoryBannersInDb,
+  saveCategoryBannerInDb,
+  deleteCategoryBannerInDb,
 } from "./marketplace.server";
 import type { CategoryId } from "./data";
 import { COUPONS } from "./pricing";
@@ -136,6 +147,10 @@ const sellerAppSchema = z.object({
       accountNumber: z.string().max(40).optional(),
       ifsc: z.string().max(20).optional(),
       website: z.string().max(255).optional(),
+      selectedPlanId: z.string().max(64).optional(),
+      selectedPlanName: z.string().max(120).optional(),
+      planPricePaid: z.number().min(0).optional(),
+      planPaymentRef: z.string().max(120).optional(),
     })
     .optional(),
 });
@@ -841,4 +856,169 @@ export const updateVendorRegistrationDetailsFn = createServerFn({ method: "POST"
   .handler(async ({ data }) => {
     const { vendorId, ...rest } = data;
     return await updateVendorRegistrationDetailsInDb(vendorId, rest);
+  });
+
+export const fetchSellerPlansFn = createServerFn({ method: "GET" }).handler(async () => {
+  return await getSellerPlansInDb();
+});
+
+export const saveSellerPlanFn = createServerFn({ method: "POST" })
+  .validator(
+    (data: {
+      id?: string;
+      name: string;
+      price: number;
+      durationDays: number;
+      baseProductLimit: number;
+      isFixedLimit: boolean;
+      allowExtraProducts: boolean;
+      extraTiers: { minQty: number; maxQty: number | null; pricePerProduct: number }[];
+      isDefault: boolean;
+      isActive: boolean;
+      description?: string;
+    }) =>
+      z
+        .object({
+          id: z.string().optional(),
+          name: z.string().trim().min(2).max(120),
+          price: z.number().min(0),
+          durationDays: z.number().int().min(1).max(3650),
+          baseProductLimit: z.number().int().min(1).max(10000),
+          isFixedLimit: z.boolean(),
+          allowExtraProducts: z.boolean(),
+          extraTiers: z.array(
+            z.object({
+              minQty: z.number().int().min(1),
+              maxQty: z.number().int().min(1).nullable(),
+              pricePerProduct: z.number().min(0),
+            }),
+          ),
+          isDefault: z.boolean(),
+          isActive: z.boolean(),
+          description: z.string().max(500).optional(),
+        })
+        .parse(data),
+  )
+  .handler(async ({ data }) => {
+    return await saveSellerPlanInDb(data);
+  });
+
+export const deleteSellerPlanFn = createServerFn({ method: "POST" })
+  .validator((id: string) => z.string().min(1).parse(id))
+  .handler(async ({ data: id }) => {
+    return await deleteSellerPlanInDb(id);
+  });
+
+export const fetchVendorPlanStatusFn = createServerFn({ method: "GET" })
+  .validator((vendorId: string) => z.string().min(1).parse(vendorId))
+  .handler(async ({ data: vendorId }) => {
+    return await getVendorPlanStatusInDb(vendorId);
+  });
+
+export const subscribeVendorPlanFn = createServerFn({ method: "POST" })
+  .validator((data: { vendorId: string; planId: string; paymentRef?: string }) =>
+    z
+      .object({
+        vendorId: z.string().min(1),
+        planId: z.string().min(1),
+        paymentRef: z.string().max(120).optional(),
+      })
+      .parse(data),
+  )
+  .handler(async ({ data }) => {
+    return await subscribeVendorPlanInDb(data.vendorId, data.planId, data.paymentRef);
+  });
+
+export const purchaseVendorExtraSlotsFn = createServerFn({ method: "POST" })
+  .validator((data: { vendorId: string; extraCount: number; paymentRef?: string }) =>
+    z
+      .object({
+        vendorId: z.string().min(1),
+        extraCount: z.number().int().min(1).max(1000),
+        paymentRef: z.string().max(120).optional(),
+      })
+      .parse(data),
+  )
+  .handler(async ({ data }) => {
+    return await purchaseVendorExtraSlotsInDb(data.vendorId, data.extraCount, data.paymentRef);
+  });
+
+export const logWhatsappInquiryFn = createServerFn({ method: "POST" })
+  .validator(
+    (data: {
+      productId: string;
+      productName: string;
+      vendorId: string;
+      vendorName: string;
+      variant?: string;
+      quantity: number;
+      price: number;
+      customerName: string;
+      customerPhone: string;
+      vendorWhatsapp: string;
+    }) =>
+      z
+        .object({
+          productId: z.string().min(1),
+          productName: z.string().min(1).max(255),
+          vendorId: z.string().min(1),
+          vendorName: z.string().min(1).max(150),
+          variant: z.string().max(150).optional(),
+          quantity: z.number().int().min(1),
+          price: z.number().min(0),
+          customerName: z.string().trim().min(1).max(150),
+          customerPhone: z.string().trim().min(8).max(30),
+          vendorWhatsapp: z.string().trim().min(8).max(30),
+        })
+        .parse(data),
+  )
+  .handler(async ({ data }) => {
+    return await logWhatsappInquiryInDb(data);
+  });
+
+export const fetchWhatsappInquiryLogsFn = createServerFn({ method: "GET" }).handler(async () => {
+  return await getWhatsappInquiryLogsInDb();
+});
+
+export const fetchCategoryBannersFn = createServerFn({ method: "GET" })
+  .validator((categoryId?: string) => (categoryId ? z.string().parse(categoryId) : undefined))
+  .handler(async ({ data: categoryId }) => {
+    return await getCategoryBannersInDb(categoryId);
+  });
+
+export const saveCategoryBannerFn = createServerFn({ method: "POST" })
+  .validator(
+    (data: {
+      id?: string;
+      categoryId: string;
+      title?: string;
+      subtitle?: string;
+      image: string;
+      ctaText?: string;
+      redirectUrl?: string;
+      displayOrder?: number;
+      isActive?: boolean;
+    }) =>
+      z
+        .object({
+          id: z.string().optional(),
+          categoryId: z.string().trim().min(1).max(64),
+          title: z.string().max(180).optional(),
+          subtitle: z.string().max(300).optional(),
+          image: z.string().trim().min(1).max(3000000),
+          ctaText: z.string().max(80).optional(),
+          redirectUrl: z.string().max(300).optional(),
+          displayOrder: z.number().int().optional(),
+          isActive: z.boolean().optional(),
+        })
+        .parse(data),
+  )
+  .handler(async ({ data }) => {
+    return await saveCategoryBannerInDb(data);
+  });
+
+export const deleteCategoryBannerFn = createServerFn({ method: "POST" })
+  .validator((id: string) => z.string().min(1).parse(id))
+  .handler(async ({ data: id }) => {
+    return await deleteCategoryBannerInDb(id);
   });

@@ -46,3 +46,52 @@ export function commissionFor(
   const commission = Math.round((amount * rate) / 100);
   return { rate, commission, payable: amount - commission };
 }
+
+export type ExtraProductTier = {
+  minQty: number;
+  maxQty: number | null;
+  pricePerProduct: number;
+};
+
+/**
+ * Calculates the tiered cost for adding `extraCount` product slots on top of `currentSlotCount`.
+ * Each added slot (currentSlotCount + 1 .. currentSlotCount + extraCount) is priced by the matching tier.
+ */
+export function calculateExtraProductSlotsPrice(
+  extraCount: number,
+  tiers: ExtraProductTier[],
+  currentSlotCount = 5,
+): {
+  totalCost: number;
+  breakdown: { rangeLabel: string; count: number; unitPrice: number; subtotal: number }[];
+} {
+  const count = Math.max(0, Math.floor(extraCount));
+  if (count === 0 || tiers.length === 0) {
+    return { totalCost: 0, breakdown: [] };
+  }
+
+  const sorted = [...tiers].sort((a, b) => a.minQty - b.minQty);
+  const bucketMap = new Map<string, { rangeLabel: string; count: number; unitPrice: number; subtotal: number }>();
+  let totalCost = 0;
+
+  for (let i = 1; i <= count; i++) {
+    const slotNum = currentSlotCount + i;
+    const matched =
+      sorted.find((t) => slotNum >= t.minQty && (t.maxQty === null || slotNum <= t.maxQty)) ??
+      sorted[sorted.length - 1]!;
+    const key = `${matched.minQty}-${matched.maxQty ?? "plus"}`;
+    const rangeLabel = matched.maxQty === null ? `${matched.minQty}+` : `${matched.minQty}–${matched.maxQty}`;
+    const existing = bucketMap.get(key) ?? {
+      rangeLabel,
+      count: 0,
+      unitPrice: matched.pricePerProduct,
+      subtotal: 0,
+    };
+    existing.count += 1;
+    existing.subtotal += matched.pricePerProduct;
+    bucketMap.set(key, existing);
+    totalCost += matched.pricePerProduct;
+  }
+
+  return { totalCost, breakdown: Array.from(bucketMap.values()) };
+}

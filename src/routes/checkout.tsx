@@ -78,6 +78,22 @@ function Checkout() {
   } | null>(null);
   const [completed, setCompleted] = useState<CompletedOrderSnapshot | null>(null);
   const t = cartTotals(subtotal, coupon, method);
+  const allowOnline = cart.every((item) => {
+    const prod = findProduct(item.id);
+    return !prod?.paymentModes?.length || prod.paymentModes.includes("online");
+  });
+  const allowCod = cart.every((item) => {
+    const prod = findProduct(item.id);
+    return !prod?.paymentModes?.length || prod.paymentModes.includes("cod");
+  });
+
+  useEffect(() => {
+    if (!allowOnline && allowCod && pay !== "cod") {
+      setPay("cod");
+    } else if (allowOnline && !allowCod && pay === "cod") {
+      setPay("razorpay");
+    }
+  }, [allowOnline, allowCod, pay]);
 
   useEffect(() => {
     if (!user?.id) return;
@@ -501,30 +517,36 @@ Questions? Contact support@gujjunidukan.shop
                     Razorpay Test Mode active — test payments safely without charging real money.
                   </p>
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                    <button
-                      type="button"
-                      onClick={() => setPay("razorpay")}
-                      className={cn(
-                        "col-span-2 flex items-center justify-between gap-3 rounded-2xl border-2 p-4 text-sm font-semibold transition sm:col-span-3",
-                        pay === "razorpay"
-                          ? "border-[#072654] bg-[#072654]/[0.05]"
-                          : "border-border hover:border-[#072654]/40",
-                      )}
-                    >
-                      <span className="flex items-center gap-3">
-                        <ShieldCheck className="h-5 w-5 text-[#072654]" />
-                        <span>Razorpay (UPI, Cards, Netbanking, Wallets)</span>
-                      </span>
-                      <span className="rounded-full bg-amber-400 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-navy">
-                        Test Mode
-                      </span>
-                    </button>
+                    {allowOnline && (
+                      <button
+                        type="button"
+                        onClick={() => setPay("razorpay")}
+                        className={cn(
+                          "col-span-2 flex items-center justify-between gap-3 rounded-2xl border-2 p-4 text-sm font-semibold transition sm:col-span-3",
+                          pay === "razorpay"
+                            ? "border-[#072654] bg-[#072654]/[0.05]"
+                            : "border-border hover:border-[#072654]/40",
+                        )}
+                      >
+                        <span className="flex items-center gap-3">
+                          <ShieldCheck className="h-5 w-5 text-[#072654]" />
+                          <span>Razorpay (UPI, Cards, Netbanking, Wallets)</span>
+                        </span>
+                        <span className="rounded-full bg-amber-400 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-navy">
+                          Test Mode
+                        </span>
+                      </button>
+                    )}
                     {(
                       [
-                        ["card", CreditCard, "Card (Demo)"],
-                        ["upi", Smartphone, "UPI (Demo)"],
-                        ["netbanking", Landmark, "Net banking"],
-                        ["cod", Wallet, "Cash on delivery"],
+                        ...(allowOnline
+                          ? ([
+                              ["card", CreditCard, "Card (Demo)"],
+                              ["upi", Smartphone, "UPI (Demo)"],
+                              ["netbanking", Landmark, "Net banking"],
+                            ] as const)
+                          : []),
+                        ...(allowCod ? ([["cod", Wallet, "Cash on delivery"]] as const) : []),
                       ] as const
                     ).map(([k, I, l]) => (
                       <button

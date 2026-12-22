@@ -20,6 +20,7 @@ import {
   Pencil,
   Truck,
   Lock,
+  Crown,
   X,
 } from "lucide-react";
 import { useEffect, useState, useTransition } from "react";
@@ -34,6 +35,7 @@ import {
 } from "recharts";
 import { toast } from "sonner";
 import { buildVendorGrowthSeries, type VendorGrowthRange } from "@/lib/admin-analytics";
+import { calculateExtraProductSlotsPrice } from "@/lib/pricing";
 import { categories as baseCategories, inr, type CategoryId, type Product, type ProductVariant } from "@/lib/data";
 import { getProductAttributeConfig } from "@/lib/category-attributes";
 import { img, readUploadedImage, resolveCategoryImg, resolveImg } from "@/lib/images";
@@ -67,6 +69,10 @@ import {
   sendVendorPasswordOtpFn,
   resetVendorPasswordWithOtpFn,
   updateVendorRegistrationDetailsFn,
+  fetchSellerPlansFn,
+  fetchVendorPlanStatusFn,
+  subscribeVendorPlanFn,
+  purchaseVendorExtraSlotsFn,
 } from "@/lib/api";
 import type {
   VendorStats,
@@ -75,6 +81,8 @@ import type {
   VendorPayoutRecord,
   VendorBankAndContactDetails,
   CourierServiceRecord,
+  SellerPlanRecord,
+  VendorPlanStatus,
 } from "@/lib/marketplace.server";
 
 const items = [
@@ -85,6 +93,7 @@ const items = [
   ["customers", Users, "Customers"],
   ["commission", Percent, "Commission Details"],
   ["payouts", Wallet, "Payout Requests"],
+  ["plan", Crown, "My Plan & Quota"],
   ["store", Store, "Store Profile"],
 ] as const;
 type K = (typeof items)[number][0];
@@ -137,6 +146,11 @@ function VendorDash() {
   const [commissionRate, setCommissionRate] = useState(10);
   const [growthRange, setGrowthRange] = useState<VendorGrowthRange>("month");
   const [growthMetric, setGrowthMetric] = useState<"sales" | "netIncome">("sales");
+  const [planStatus, setPlanStatus] = useState<VendorPlanStatus | null>(null);
+  const [availablePlans, setAvailablePlans] = useState<SellerPlanRecord[]>([]);
+  const [extraSlotInput, setExtraSlotInput] = useState("5");
+  const [subscribingPlanId, setSubscribingPlanId] = useState<string | null>(null);
+  const [buyingSlots, setBuyingSlots] = useState(false);
   const [loading, setLoading] = useState(true);
   const [isPending, startTransition] = useTransition();
 
@@ -512,11 +526,15 @@ function VendorDash() {
   const loadDashboardData = async () => {
     try {
       setLoading(true);
-      const [data, courierList] = await Promise.all([
+      const [data, courierList, pStatus, plansList] = await Promise.all([
         getVendorDashboardDataFn({ data: vendorId }),
         fetchCourierServicesFn().catch(() => []),
+        fetchVendorPlanStatusFn({ data: vendorId }).catch(() => null),
+        fetchSellerPlansFn().catch(() => []),
       ]);
       setCouriers(courierList);
+      setPlanStatus(pStatus);
+      setAvailablePlans(plansList.filter((p) => p.isActive));
       if (data) {
         setStats(data.stats);
         setProducts(data.products);
@@ -637,6 +655,10 @@ function VendorDash() {
           if (res.success && res.productId) {
             createdId = res.productId;
             savedToDb = true;
+          } else if (!res.success && res.error) {
+            toast.error(res.error);
+            resolve(false);
+            return;
           }
         } catch {
           // Fallback to local QA queue below
@@ -984,6 +1006,20 @@ function VendorDash() {
       onChange={setTab}
       hideHeaderTitle={tab === "overview"}
     >
+      {planStatus?.isExpired && tab !== "plan" && (
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-sale/40 bg-sale/10 px-4 py-3 text-xs text-sale">
+          <div>
+            <b>Plan Expired ({planStatus.planName}):</b> All your products are currently locked and hidden from the public store. Renew now to unlock your catalog (late days count toward your fixed billing cycle).
+          </div>
+          <button
+            type="button"
+            onClick={() => setTab("plan")}
+            className="rounded-full bg-sale px-4 py-1.5 text-[11px] font-bold text-white"
+          >
+            Renew Plan Now
+          </button>
+        </div>
+      )}
       {tab === "overview" && (() => {
         const now = new Date();
         const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
@@ -1433,6 +1469,8 @@ function VendorDash() {
                                   sizes: full?.sizes ?? [],
                                   variants: full?.variants ?? [],
                                   specs: full?.specs ?? {},
+                                  ...(full?.paymentModes ? { paymentModes: full.paymentModes } : {}),
+                                  ...(full?.whatsappNumber ? { whatsappNumber: full.whatsappNumber } : {}),
                                   ...(full?.tag ? { tag: full.tag } : {}),
                                   status: rowStatus === "Active" ? "Active" : "Draft",
                                 },
@@ -1472,14 +1510,53 @@ function VendorDash() {
       )}
 
       {tab === "add" && (
-        <ProductWizardForm
-          mode="vendor"
-          categories={catalogCategories}
-          defaultVendorId={vendorId}
-          defaultBrand={storeProfile.name || vendorId}
-          submitting={isPending}
-          onSubmit={handleVendorWizardSubmit}
-        />
+        <div className="space-y-4">
+          {planStatus && (
+            <div
+              className={cn(
+                "flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-xs",
+                planStatus.isExpired || planStatus.usedSlots >= planStatus.totalLimit
+                  ? "border-sale/40 bg-sale/10 text-sale"
+                  : "border-gold/40 bg-[#faf6ef] text-navy",
+              )}
+            >
+              <div>
+                <span className="font-bold">{planStatus.planName}</span> ·{" "}
+                <span>
+                  Product Slots Used: <b>{planStatus.usedSlots} / {planStatus.totalLimit}</b>
+                </span>{" "}
+                · <span>{planStatus.daysLeft} days left</span>
+                {planStatus.isExpired && (
+                  <span className="ml-2 font-bold">— Plan expired! Please renew.</span>
+                )}
+                {!planStatus.isExpired && planStatus.usedSlots >= planStatus.totalLimit && (
+                  <span className="ml-2 font-bold">
+                    — Limit reached!{" "}
+                    {planStatus.allowExtraProducts
+                      ? "Buy extra slots or let out-of-stock items be replaced."
+                      : "Upgrade to Pro Plan to add more products."}
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setTab("plan")}
+                className="rounded-full bg-navy px-4 py-1.5 text-[11px] font-bold text-pearl"
+              >
+                Manage Plan &amp; Slots
+              </button>
+            </div>
+          )}
+
+          <ProductWizardForm
+            mode="vendor"
+            categories={catalogCategories}
+            defaultVendorId={vendorId}
+            defaultBrand={storeProfile.name || vendorId}
+            submitting={isPending}
+            onSubmit={handleVendorWizardSubmit}
+          />
+        </div>
       )}
 
       {tab === "orders" && (
@@ -2184,6 +2261,252 @@ function VendorDash() {
                 No payout requests submitted yet. Click "Request Payout" above to initiate.
               </div>
             )}
+          </Panel>
+        </div>
+      )}
+
+      {tab === "plan" && (
+        <div className="space-y-6">
+          {planStatus && (
+            <Panel title="Current Subscription &amp; Product Quota">
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="rounded-2xl border border-border bg-background/60 p-4 text-xs">
+                  <span className="text-muted-foreground">Active Plan</span>
+                  <p className="mt-1 font-display text-xl text-foreground">{planStatus.planName}</p>
+                  <p className="mt-0.5 text-[11px] text-muted-foreground">
+                    {inr(planStatus.pricePaid)} paid · {planStatus.isFixedLimit ? "Fixed limit" : "Replace out-of-stock"}
+                  </p>
+                </div>
+                <div className="rounded-2xl border border-border bg-background/60 p-4 text-xs">
+                  <span className="text-muted-foreground">Product Slots Used</span>
+                  <p className="mt-1 font-display text-xl text-foreground">
+                    {planStatus.usedSlots} / {planStatus.totalLimit}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-muted-foreground">
+                    {planStatus.baseLimit} base + {planStatus.extraSlots} extra slots
+                  </p>
+                </div>
+                <div className="rounded-2xl border border-border bg-background/60 p-4 text-xs">
+                  <span className="text-muted-foreground">Plan Validity</span>
+                  <p className="mt-1 font-display text-xl text-foreground">
+                    {planStatus.isExpired ? "Expired" : `${planStatus.daysLeft} days left`}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-muted-foreground">
+                    Expires: {planStatus.expiresAt}
+                  </p>
+                </div>
+                <div className="rounded-2xl border border-border bg-background/60 p-4 text-xs">
+                  <span className="text-muted-foreground">Extra Product Add-ons</span>
+                  <p className="mt-1 font-display text-xl text-foreground">
+                    {planStatus.allowExtraProducts ? "Unlocked" : "Locked"}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-muted-foreground">
+                    {planStatus.allowExtraProducts
+                      ? "Tiered per-product slots enabled"
+                      : "Upgrade to Pro Plan to unlock"}
+                  </p>
+                </div>
+              </div>
+            </Panel>
+          )}
+
+          {/* Extra Product Slots Add-on */}
+          {planStatus && (
+            <Panel title="Add Extra Product Slots">
+              {planStatus.allowExtraProducts ? (
+                (() => {
+                  const extraCount = Math.max(1, Number(extraSlotInput) || 1);
+                  const quote = calculateExtraProductSlotsPrice(
+                    extraCount,
+                    planStatus.extraTiers,
+                    planStatus.totalLimit,
+                  );
+                  return (
+                    <div className="grid gap-5 lg:grid-cols-[1fr_1fr] text-xs">
+                      <div className="space-y-3">
+                        <p className="text-muted-foreground">
+                          Your current limit is <b>{planStatus.totalLimit}</b> products. Add more slots using your plan's tiered rates:
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {planStatus.extraTiers.map((t, i) => (
+                            <span
+                              key={i}
+                              className="rounded-xl border border-gold/40 bg-[#faf6ef] px-3 py-1.5 font-mono text-[11px] font-semibold text-navy"
+                            >
+                              Products {t.minQty}–{t.maxQty ?? "+"}: {inr(t.pricePerProduct)}/product
+                            </span>
+                          ))}
+                        </div>
+                        <label className="block pt-1">
+                          <span className="mb-1.5 block font-semibold text-muted-foreground">
+                            How many extra products do you want to add?
+                          </span>
+                          <div className="flex flex-wrap items-center gap-3">
+                            <input
+                              type="number"
+                              min={1}
+                              max={500}
+                              value={extraSlotInput}
+                              onChange={(e) => setExtraSlotInput(e.target.value)}
+                              className="w-32 rounded-xl border border-border bg-background px-3.5 py-2 text-sm font-bold outline-none focus:border-gold"
+                            />
+                            <button
+                              type="button"
+                              disabled={buyingSlots}
+                              onClick={async () => {
+                                setBuyingSlots(true);
+                                const res = await purchaseVendorExtraSlotsFn({
+                                  data: {
+                                    vendorId,
+                                    extraCount,
+                                    paymentRef: `RZP-SLOTS-${Date.now().toString(36).toUpperCase()}`,
+                                  },
+                                });
+                                setBuyingSlots(false);
+                                if (res.success && res.status) {
+                                  setPlanStatus(res.status);
+                                  toast.success(
+                                    `Added ${extraCount} extra product slot(s) for ${inr(res.charged ?? quote.totalCost)}!`,
+                                  );
+                                } else {
+                                  toast.error(res.message || "Could not add extra slots");
+                                }
+                              }}
+                              className="rounded-full bg-gold-gradient px-6 py-2.5 text-xs font-bold text-navy shadow-gold disabled:opacity-50"
+                            >
+                              {buyingSlots
+                                ? "Processing..."
+                                : `Pay ${inr(quote.totalCost)} & Add ${extraCount} Slots`}
+                            </button>
+                          </div>
+                        </label>
+                      </div>
+
+                      <div className="rounded-2xl border border-border bg-background/60 p-4">
+                        <p className="mb-2 font-bold uppercase tracking-wider text-muted-foreground">
+                          Price Breakdown
+                        </p>
+                        <div className="space-y-1.5">
+                          {quote.breakdown.map((b, i) => (
+                            <div key={i} className="flex justify-between">
+                              <span>
+                                Tier {b.rangeLabel} ({b.count} × {inr(b.unitPrice)})
+                              </span>
+                              <b>{inr(b.subtotal)}</b>
+                            </div>
+                          ))}
+                          <div className="mt-2 flex justify-between border-t border-border pt-2 text-sm font-bold text-navy">
+                            <span>Total Payable</span>
+                            <span>{inr(quote.totalCost)}</span>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs">
+                  <div>
+                    <p className="font-bold text-foreground">
+                      Extra product slots are locked on {planStatus.planName}
+                    </p>
+                    <p className="mt-0.5 text-muted-foreground">
+                      Base plan has a fixed {planStatus.baseLimit}-product limit. Upgrade to a Pro plan below to replace out-of-stock products and unlock tiered extra product slots.
+                    </p>
+                  </div>
+                </div>
+              )}
+            </Panel>
+          )}
+
+          {/* Available Plans */}
+          <Panel title="Available Seller Plans (Upgrade or Renew)">
+            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+              {availablePlans.map((pl) => {
+                const isCurrent = planStatus?.planId === pl.id && !planStatus.isExpired;
+                return (
+                  <div
+                    key={pl.id}
+                    className={cn(
+                      "flex flex-col justify-between rounded-2xl border p-5 text-xs",
+                      isCurrent
+                        ? "border-gold bg-[#faf6ef] shadow-sm"
+                        : "border-border bg-card",
+                    )}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <h4 className="font-display text-xl text-foreground">{pl.name}</h4>
+                        {isCurrent && (
+                          <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700">
+                            Active
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1 font-display text-2xl text-navy">
+                        {inr(pl.price)}{" "}
+                        <span className="font-sans text-xs font-normal text-muted-foreground">
+                          / {pl.durationDays} days
+                        </span>
+                      </p>
+                      {pl.description && (
+                        <p className="mt-2 text-muted-foreground">{pl.description}</p>
+                      )}
+                      <ul className="mt-3 space-y-1.5 border-t border-border pt-3 text-[11px]">
+                        <li>• {pl.baseProductLimit} products included</li>
+                        <li>
+                          •{" "}
+                          {pl.isFixedLimit
+                            ? "Fixed limit (out-of-stock counts)"
+                            : "Out-of-stock products can be replaced"}
+                        </li>
+                        <li>
+                          •{" "}
+                          {pl.allowExtraProducts
+                            ? "Extra product add-ons enabled"
+                            : "No extra product add-ons"}
+                        </li>
+                      </ul>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={subscribingPlanId === pl.id}
+                      onClick={async () => {
+                        setSubscribingPlanId(pl.id);
+                        const res = await subscribeVendorPlanFn({
+                          data: {
+                            vendorId,
+                            planId: pl.id,
+                            paymentRef: `RZP-PLAN-${Date.now().toString(36).toUpperCase()}`,
+                          },
+                        });
+                        setSubscribingPlanId(null);
+                        if (res.success && res.status) {
+                          setPlanStatus(res.status);
+                          toast.success(
+                            `${pl.name} activated for ${pl.durationDays} days!`,
+                          );
+                        } else {
+                          toast.error(res.message || "Could not activate plan");
+                        }
+                      }}
+                      className={cn(
+                        "mt-5 w-full rounded-full py-2.5 text-xs font-bold transition disabled:opacity-50",
+                        isCurrent
+                          ? "border border-navy bg-background text-navy hover:bg-navy hover:text-pearl"
+                          : "bg-gold-gradient text-navy shadow-gold",
+                      )}
+                    >
+                      {subscribingPlanId === pl.id
+                        ? "Activating..."
+                        : isCurrent
+                          ? `Renew ${pl.name} (${inr(pl.price)})`
+                          : `Upgrade to ${pl.name} (${inr(pl.price)})`}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
           </Panel>
         </div>
       )}

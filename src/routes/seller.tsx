@@ -5,16 +5,30 @@ import {
   ArrowRight,
   Building2,
   Check,
+  CheckCircle2,
+  Crown,
   FileText,
   Landmark,
   MapPin,
   ShieldCheck,
+  XCircle,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { inr } from "@/lib/data";
 import { img } from "@/lib/images";
 import { Reveal } from "@/components/shop/bits";
-import { submitSellerAppFn } from "@/lib/api";
+import {
+  RazorpayTestModal,
+  openOfficialRazorpayCheckout,
+} from "@/components/shop/RazorpayTestModal";
+import {
+  createRazorpayOrderFn,
+  fetchSellerPlansFn,
+  submitSellerAppFn,
+  verifyRazorpayPaymentFn,
+} from "@/lib/api";
+import type { SellerPlanRecord } from "@/lib/marketplace.server";
 import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/seller")({
@@ -63,9 +77,46 @@ const INDIAN_STATES = [
 ] as const;
 
 function Seller() {
-  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [submitting, setSubmitting] = useState(false);
   const [sent, setSent] = useState(false);
+  const [plans, setPlans] = useState<SellerPlanRecord[]>([]);
+  const [selectedPlanId, setSelectedPlanId] = useState<string>("");
+  const [rzpSim, setRzpSim] = useState<{
+    rzpOrderId: string;
+    amountRupees: number;
+  } | null>(null);
+
+  useEffect(() => {
+    void fetchSellerPlansFn()
+      .then((list) => {
+        const active = list.filter((p) => p.isActive);
+        const fallback: SellerPlanRecord[] = active.length
+          ? active
+          : [
+              {
+                id: "base-plan",
+                name: "Base Plan",
+                price: 100,
+                durationDays: 30,
+                baseProductLimit: 5,
+                isFixedLimit: true,
+                allowExtraProducts: false,
+                extraTiers: [],
+                isDefault: true,
+                isActive: true,
+                description:
+                  "Default 30-day starter plan with 5 fixed product slots. Zero per-product commission.",
+              },
+            ];
+        setPlans(fallback);
+        const def =
+          fallback.find((p) => p.isDefault) ??
+          [...fallback].sort((a, b) => a.price - b.price)[0];
+        if (def) setSelectedPlanId(def.id);
+      })
+      .catch(() => {});
+  }, []);
 
   const [form, setForm] = useState({
     // Step 1: Business & Contact
@@ -95,7 +146,7 @@ function Seller() {
   const set = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) =>
     setForm((prev) => ({ ...prev, [key]: value }));
 
-  const validateStep = (target: 1 | 2 | 3) => {
+  const validateStep = (target: 1 | 2 | 3 | 4) => {
     if (target === 1) {
       if (!form.store.trim()) {
         toast.error("Please enter your Store / Brand Name.");
@@ -130,37 +181,37 @@ function Seller() {
       }
       return true;
     }
+    if (target === 3) {
+      if (!form.accountHolder.trim() || !form.bankName.trim() || !form.accountNumber.trim()) {
+        toast.error("Please complete your bank account details.");
+        return false;
+      }
+      if (form.accountNumber.trim() !== form.confirmAccountNumber.trim()) {
+        toast.error("Account numbers do not match.");
+        return false;
+      }
+      if (!/^[A-Z]{4}0[A-Z0-9]{6}$/i.test(form.ifsc.trim())) {
+        toast.error("Please enter a valid 11-character IFSC code (e.g. HDFC0001234).");
+        return false;
+      }
+      if (!form.agreed) {
+        toast.error("Please accept the Seller Terms & Policies to continue.");
+        return false;
+      }
+      return true;
+    }
     return true;
   };
 
   const handleNext = () => {
     if (!validateStep(step)) return;
-    setStep((s) => (s === 1 ? 2 : 3));
+    setStep((s) => (s === 1 ? 2 : s === 2 ? 3 : 4));
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (step < 3) {
-      handleNext();
-      return;
-    }
-    if (!form.accountHolder.trim() || !form.bankName.trim() || !form.accountNumber.trim()) {
-      toast.error("Please complete your bank account details.");
-      return;
-    }
-    if (form.accountNumber.trim() !== form.confirmAccountNumber.trim()) {
-      toast.error("Account numbers do not match.");
-      return;
-    }
-    if (!/^[A-Z]{4}0[A-Z0-9]{6}$/i.test(form.ifsc.trim())) {
-      toast.error("Please enter a valid 11-character IFSC code (e.g. HDFC0001234).");
-      return;
-    }
-    if (!form.agreed) {
-      toast.error("Please accept the Seller Terms & Policies to submit.");
-      return;
-    }
+  const selectedPlan =
+    plans.find((p) => p.id === selectedPlanId) ?? plans[0] ?? null;
 
+  const completeRegistrationAfterPayment = async (paymentRef: string) => {
     setSubmitting(true);
     try {
       await submitSellerAppFn({
@@ -184,14 +235,86 @@ function Seller() {
             accountNumber: form.accountNumber.trim(),
             ifsc: form.ifsc.trim(),
             website: form.website.trim(),
+            ...(selectedPlan
+              ? {
+                  selectedPlanId: selectedPlan.id,
+                  selectedPlanName: selectedPlan.name,
+                  planPricePaid: selectedPlan.price,
+                  planPaymentRef: paymentRef,
+                }
+              : {}),
           },
         },
       });
+      toast.success("Plan payment verified & seller application submitted!");
+      setSent(true);
     } catch (err) {
       console.warn("[MySQL] Seller application sync skipped:", err);
+      toast.error("Could not submit application. Please try again.");
     } finally {
       setSubmitting(false);
-      setSent(true);
+    }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (step < 4) {
+      handleNext();
+      return;
+    }
+    if (!selectedPlan) {
+      toast.error("Please select a seller plan to continue.");
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const receiptId = `SELL-${Date.now().toString(36).toUpperCase()}`;
+      const order = await createRazorpayOrderFn({
+        data: {
+          amountInRupees: selectedPlan.price,
+          receiptId,
+          customerName: form.owner.trim(),
+          customerEmail: form.email.trim(),
+        },
+      });
+      setSubmitting(false);
+
+      if (order.mode === "live_api" && order.keyId) {
+        await openOfficialRazorpayCheckout({
+          keyId: order.keyId,
+          amountPaise: order.amountPaise,
+          razorpayOrderId: order.razorpayOrderId,
+          customerName: form.owner.trim(),
+          customerEmail: form.email.trim(),
+          customerPhone: form.phone.trim(),
+          onSuccess: async (payload) => {
+            const ver = await verifyRazorpayPaymentFn({
+              data: {
+                mode: "live_api",
+                razorpayOrderId: payload.razorpayOrderId,
+                razorpayPaymentId: payload.razorpayPaymentId,
+                razorpaySignature: payload.razorpaySignature,
+              },
+            });
+            if (ver.verified) {
+              await completeRegistrationAfterPayment(payload.razorpayPaymentId);
+            } else {
+              toast.error("Payment verification failed.");
+            }
+          },
+          onFailure: (msg) => toast.error(msg),
+          onDismiss: () => toast.info("Payment cancelled"),
+        });
+      } else {
+        setRzpSim({
+          rzpOrderId: order.razorpayOrderId,
+          amountRupees: selectedPlan.price,
+        });
+      }
+    } catch {
+      setSubmitting(false);
+      toast.error("Could not initiate plan payment.");
     }
   };
 
@@ -199,6 +322,7 @@ function Seller() {
     [1, Building2, "Business Details"],
     [2, MapPin, "Tax & Address"],
     [3, Landmark, "Bank & Review"],
+    [4, Crown, "Choose & Pay Plan"],
   ] as const;
 
   return (
@@ -625,19 +749,93 @@ function Seller() {
                   </div>
                 )}
 
+                {/* STEP 4: Mandatory Seller Plan Selection & Payment */}
+                {step === 4 && (
+                  <div className="space-y-4">
+                    <div className="rounded-2xl border border-gold/40 bg-[#faf6ef] p-3.5 text-xs">
+                      <p className="font-bold text-navy">
+                        Select a Seller Plan to Complete Registration *
+                      </p>
+                      <p className="mt-0.5 text-muted-foreground">
+                        Every new seller starts with at least the Base Plan (₹100 / 30 days) or can upgrade right away to unlock replaceable slots &amp; extra product tiers.
+                      </p>
+                    </div>
+
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      {plans.map((pl) => {
+                        const isSelected = selectedPlan?.id === pl.id;
+                        return (
+                          <button
+                            key={pl.id}
+                            type="button"
+                            onClick={() => setSelectedPlanId(pl.id)}
+                            className={cn(
+                              "flex flex-col justify-between rounded-2xl border p-4 text-left text-xs transition",
+                              isSelected
+                                ? "border-navy bg-navy/[0.04] ring-2 ring-gold/60"
+                                : "border-border bg-background hover:border-gold",
+                            )}
+                          >
+                            <div>
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-display text-lg text-foreground">
+                                  {pl.name}
+                                </span>
+                                {pl.isDefault && (
+                                  <span className="rounded-full bg-gold/20 px-2 py-0.5 text-[10px] font-bold text-gold-deep">
+                                    Required Min
+                                  </span>
+                                )}
+                              </div>
+                              <p className="mt-1 font-display text-2xl text-navy">
+                                {inr(pl.price)}{" "}
+                                <span className="font-sans text-[11px] font-normal text-muted-foreground">
+                                  / {pl.durationDays} days
+                                </span>
+                              </p>
+                              <div className="mt-2.5 space-y-1 text-[11px]">
+                                <p className="flex items-center gap-1.5">
+                                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                                  {pl.baseProductLimit} products included
+                                </p>
+                                <p className="flex items-center gap-1.5">
+                                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                                  {pl.isFixedLimit
+                                    ? "Fixed limit (out-of-stock counts)"
+                                    : "Out-of-stock can be replaced"}
+                                </p>
+                                <p className="flex items-center gap-1.5">
+                                  {pl.allowExtraProducts ? (
+                                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                                  ) : (
+                                    <XCircle className="h-3.5 w-3.5 text-muted-foreground" />
+                                  )}
+                                  {pl.allowExtraProducts
+                                    ? "Extra product tiers unlocked"
+                                    : "No extra product add-ons"}
+                                </p>
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 {/* Footer Navigation */}
                 <div className="mt-7 flex items-center justify-between gap-3 border-t border-border/80 pt-5">
                   <button
                     type="button"
                     disabled={step === 1}
-                    onClick={() => setStep((s) => (s === 3 ? 2 : 1))}
+                    onClick={() => setStep((s) => (s === 4 ? 3 : s === 3 ? 2 : 1))}
                     className="inline-flex items-center gap-1.5 rounded-full border border-border px-5 py-2.5 text-xs font-semibold transition hover:border-gold disabled:opacity-40"
                   >
                     <ArrowLeft className="h-3.5 w-3.5" />
                     Back
                   </button>
 
-                  {step < 3 ? (
+                  {step < 4 ? (
                     <button
                       key="seller-next"
                       type="button"
@@ -651,10 +849,14 @@ function Seller() {
                     <button
                       key="seller-submit"
                       type="submit"
-                      disabled={submitting}
+                      disabled={submitting || !selectedPlan}
                       className="shimmer inline-flex items-center gap-2 rounded-full bg-gold-gradient px-7 py-3 text-xs font-bold text-navy shadow-gold transition hover:opacity-95 disabled:opacity-50"
                     >
-                      {submitting ? "Submitting..." : "Submit Seller Application"}
+                      {submitting
+                        ? "Processing..."
+                        : selectedPlan
+                          ? `Pay ${inr(selectedPlan.price)} & Complete Registration`
+                          : "Select a Plan"}
                       <Check className="h-4 w-4" />
                     </button>
                   )}
@@ -664,6 +866,37 @@ function Seller() {
           </motion.form>
         </div>
       </section>
+
+      {rzpSim && (
+        <RazorpayTestModal
+          open={Boolean(rzpSim)}
+          amountRupees={rzpSim.amountRupees}
+          razorpayOrderId={rzpSim.rzpOrderId}
+          customerName={form.owner.trim() || form.store.trim()}
+          customerPhone={form.phone.trim()}
+          onClose={() => setRzpSim(null)}
+          onFailure={(msg) => {
+            setRzpSim(null);
+            toast.error(msg || "Payment failed");
+          }}
+          onSuccess={async (payload) => {
+            setRzpSim(null);
+            const ver = await verifyRazorpayPaymentFn({
+              data: {
+                mode: "simulator",
+                razorpayOrderId: payload.razorpayOrderId,
+                razorpayPaymentId: payload.razorpayPaymentId,
+                razorpaySignature: payload.razorpaySignature,
+              },
+            });
+            if (ver.verified) {
+              await completeRegistrationAfterPayment(payload.razorpayPaymentId);
+            } else {
+              toast.error("Payment verification failed.");
+            }
+          }}
+        />
+      )}
     </div>
   );
 }

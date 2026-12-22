@@ -1,5 +1,5 @@
 import { query } from "./db.server";
-import type { Product, ProductVariant, Vendor, CategoryId } from "./data";
+import type { Product, ProductPaymentMode, ProductVariant, Vendor, CategoryId } from "./data";
 import { img, resolveImg } from "./images";
 import bcrypt from "bcryptjs";
 import type { RowDataPacket, ResultSetHeader } from "mysql2/promise";
@@ -63,11 +63,42 @@ function isValidMediaUrl(url: string): boolean {
   return true;
 }
 
+function extractPaymentModesFromSpecs(rawSpecs: Record<string, string>): {
+  cleanSpecs: Record<string, string>;
+  paymentModes?: ProductPaymentMode[];
+  whatsappNumber?: string;
+} {
+  const cleanSpecs: Record<string, string> = {};
+  let paymentModes: ProductPaymentMode[] | undefined;
+  let whatsappNumber: string | undefined;
+
+  for (const [k, v] of Object.entries(rawSpecs)) {
+    if (k === "_paymentModes" && v) {
+      const parsed = v
+        .split(",")
+        .map((x) => x.trim())
+        .filter((x): x is ProductPaymentMode => x === "online" || x === "cod" || x === "whatsapp");
+      if (parsed.length > 0) paymentModes = parsed;
+    } else if (k === "_whatsappNumber" && v.trim()) {
+      whatsappNumber = v.trim();
+    } else {
+      cleanSpecs[k] = v;
+    }
+  }
+
+  return {
+    cleanSpecs,
+    ...(paymentModes ? { paymentModes } : {}),
+    ...(whatsappNumber ? { whatsappNumber } : {}),
+  };
+}
+
 /**
  * Fetch products from MySQL with variant SKU aggregation
  */
 export async function getDbProducts(): Promise<Product[]> {
   try {
+    await ensureSellerPlansAndLogsTables();
     const rows = await query<DbProductRow[]>(`
       SELECT 
         p.id,
@@ -95,6 +126,17 @@ export async function getDbProducts(): Promise<Product[]> {
       LEFT JOIN vendors v ON p.vendor_id = v.id
       LEFT JOIN product_skus s ON p.id = s.product_id
       WHERE p.status = 'Active'
+        AND (
+          p.vendor_id IN ('nexora', 'nexora-official', 'gujju-official')
+          OR NOT EXISTS (
+            SELECT 1 FROM vendor_subscriptions vs
+            WHERE vs.vendor_id = p.vendor_id
+              AND vs.created_at = (
+                SELECT MAX(vs2.created_at) FROM vendor_subscriptions vs2 WHERE vs2.vendor_id = p.vendor_id
+              )
+              AND vs.expires_at < NOW()
+          )
+        )
       ORDER BY p.created_at DESC, s.price ASC
     `);
 
@@ -127,6 +169,7 @@ export async function getDbProducts(): Promise<Product[]> {
           }
         }
 
+        const extracted = extractPaymentModesFromSpecs(parsedSpecs);
         product = {
           id: pid,
           name: r["name"],
@@ -142,7 +185,9 @@ export async function getDbProducts(): Promise<Product[]> {
           stock: Number(r["stock_quantity"]) || 0,
           colors: [],
           variants: [],
-          specs: parsedSpecs,
+          specs: extracted.cleanSpecs,
+          ...(extracted.paymentModes ? { paymentModes: extracted.paymentModes } : {}),
+          ...(extracted.whatsappNumber ? { whatsappNumber: extracted.whatsappNumber } : {}),
           ...(r["tag"] ? { tag: r["tag"] } : {}),
         };
         map.set(pid, product);
@@ -343,6 +388,7 @@ export async function getDbProductByIdAnyStatus(id: string): Promise<Product | n
       });
     }
 
+    const extracted = extractPaymentModesFromSpecs(parsedSpecs);
     const cover = allGallery[0] || img.watch;
     return {
       id: first["id"],
@@ -361,7 +407,9 @@ export async function getDbProductByIdAnyStatus(id: string): Promise<Product | n
       colors,
       ...(sizes.length > 0 ? { sizes } : {}),
       variants,
-      specs: parsedSpecs,
+      specs: extracted.cleanSpecs,
+      ...(extracted.paymentModes ? { paymentModes: extracted.paymentModes } : {}),
+      ...(extracted.whatsappNumber ? { whatsappNumber: extracted.whatsappNumber } : {}),
       ...(first["tag"] ? { tag: first["tag"] } : {}),
     };
   } catch (err) {
@@ -375,25 +423,27 @@ export async function getDbProductByIdAnyStatus(id: string): Promise<Product | n
  */
 export async function getDbVendors(): Promise<Vendor[]> {
   try {
-    const rows = await query<DbVendorRow[]>(`
+    const rows = await query<RowDataPacket[]>(`
       SELECT 
-        id,
-        name,
-        slug,
-        tagline,
-        story,
-        cover_image,
-        logo_image,
-        city,
-        rating,
-        followers_count,
-        is_official,
-        is_verified,
-        commission_rate,
-        status
-      FROM vendors
-      WHERE status = 'approved'
-      ORDER BY followers_count DESC
+        v.id,
+        v.name,
+        v.slug,
+        v.tagline,
+        v.story,
+        v.cover_image,
+        v.logo_image,
+        v.city,
+        v.rating,
+        v.followers_count,
+        v.is_official,
+        v.is_verified,
+        v.commission_rate,
+        v.status,
+        u.phone
+      FROM vendors v
+      LEFT JOIN users u ON v.user_id = u.id
+      WHERE v.status = 'approved'
+      ORDER BY v.followers_count DESC
     `);
 
     if (!rows || rows.length === 0) {
@@ -414,6 +464,7 @@ export async function getDbVendors(): Promise<Vendor[]> {
       followers: Number(r["followers_count"]) || 0,
       status: "approved",
       ...(r["commission_rate"] !== null ? { commission: Number(r["commission_rate"]) } : {}),
+      ...(r["phone"] ? { phone: String(r["phone"]) } : {}),
     }));
   } catch (error) {
     console.warn(
@@ -439,6 +490,10 @@ export interface SellerApplicationDetails {
   accountNumber?: string | undefined;
   ifsc?: string | undefined;
   website?: string | undefined;
+  selectedPlanId?: string | undefined;
+  selectedPlanName?: string | undefined;
+  planPricePaid?: number | undefined;
+  planPaymentRef?: string | undefined;
 }
 
 async function ensureSellerAppDetailsColumn(): Promise<void> {
@@ -1160,6 +1215,29 @@ export async function createVendorProduct(data: {
   status?: "Active" | "Draft" | undefined;
 }): Promise<{ success: boolean; productId?: string; error?: string }> {
   try {
+    const isAdminStore =
+      data.vendorId === "nexora" ||
+      data.vendorId === "nexora-official" ||
+      data.vendorId === "gujju-official";
+    if (!isAdminStore) {
+      const planStatus = await getVendorPlanStatusInDb(data.vendorId);
+      if (planStatus) {
+        if (planStatus.isExpired) {
+          return {
+            success: false,
+            error: `Your "${planStatus.planName}" has expired. Please renew or upgrade your plan in My Plan & Quota to add products.`,
+          };
+        }
+        if (planStatus.usedSlots >= planStatus.totalLimit) {
+          return {
+            success: false,
+            error: planStatus.allowExtraProducts
+              ? `Product limit reached (${planStatus.usedSlots}/${planStatus.totalLimit}). Buy extra product slots in My Plan & Quota or let out-of-stock products be replaced.`
+              : `Base Plan fixed limit reached (${planStatus.usedSlots}/${planStatus.totalLimit}). Upgrade to a Pro plan to unlock out-of-stock replacement & extra product slots.`,
+          };
+        }
+      }
+    }
     await ensureMediaColumns();
     const slug = data.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
     const productId = `${slug || "prod"}-${Math.floor(1000 + Math.random() * 9000)}`;
@@ -2176,6 +2254,16 @@ export async function updateSellerAppStatus(
           storeName,
           password: generatedPassword,
         });
+
+        if (details.selectedPlanId) {
+          await subscribeVendorPlanInDb(
+            vendorId,
+            details.selectedPlanId,
+            details.planPaymentRef,
+          ).catch(() => {});
+        } else {
+          await getVendorPlanStatusInDb(vendorId).catch(() => {});
+        }
 
         return {
           success: true,
@@ -3572,5 +3660,724 @@ export async function updateVendorRegistrationDetailsInDb(
   } catch (error) {
     console.error("[MySQL] updateVendorRegistrationDetailsInDb error:", error);
     return { success: false, message: "Could not save seller & bank details." };
+  }
+}
+
+/* ============================================================================
+ * Seller Subscription Plans, Quota Enforcement & WhatsApp Inquiry Logs
+ * ========================================================================== */
+
+import {
+  calculateExtraProductSlotsPrice,
+  type ExtraProductTier,
+} from "./pricing";
+
+export interface SellerPlanRecord {
+  id: string;
+  name: string;
+  price: number;
+  durationDays: number;
+  baseProductLimit: number;
+  isFixedLimit: boolean;
+  allowExtraProducts: boolean;
+  extraTiers: ExtraProductTier[];
+  isDefault: boolean;
+  isActive: boolean;
+  description: string;
+}
+
+export interface VendorPlanStatus {
+  subscriptionId: string;
+  planId: string;
+  planName: string;
+  pricePaid: number;
+  baseLimit: number;
+  extraSlots: number;
+  extraPaid: number;
+  totalLimit: number;
+  usedSlots: number;
+  remainingSlots: number;
+  isFixedLimit: boolean;
+  allowExtraProducts: boolean;
+  extraTiers: ExtraProductTier[];
+  startsAt: string;
+  expiresAt: string;
+  daysLeft: number;
+  isExpired: boolean;
+}
+
+export interface WhatsappInquiryLogRecord {
+  id: string;
+  productId: string;
+  productName: string;
+  vendorId: string;
+  vendorName: string;
+  variant: string | null;
+  quantity: number;
+  price: number;
+  customerName: string;
+  customerPhone: string;
+  vendorWhatsapp: string;
+  createdAt: string;
+}
+
+let plansAndLogsEnsured = false;
+
+export async function ensureSellerPlansAndLogsTables(): Promise<void> {
+  if (plansAndLogsEnsured) return;
+  try {
+    await query<ResultSetHeader>(`
+      CREATE TABLE IF NOT EXISTS seller_plans (
+        id VARCHAR(64) PRIMARY KEY,
+        name VARCHAR(120) NOT NULL,
+        price DECIMAL(10,2) NOT NULL DEFAULT 100.00,
+        duration_days INT NOT NULL DEFAULT 30,
+        base_product_limit INT NOT NULL DEFAULT 5,
+        is_fixed_limit BOOLEAN NOT NULL DEFAULT TRUE,
+        allow_extra_products BOOLEAN NOT NULL DEFAULT FALSE,
+        extra_tiers_json TEXT NULL,
+        is_default BOOLEAN NOT NULL DEFAULT FALSE,
+        is_active BOOLEAN NOT NULL DEFAULT TRUE,
+        description VARCHAR(500) NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+
+    await query<ResultSetHeader>(`
+      CREATE TABLE IF NOT EXISTS vendor_subscriptions (
+        id VARCHAR(64) PRIMARY KEY,
+        vendor_id VARCHAR(64) NOT NULL,
+        plan_id VARCHAR(64) NOT NULL,
+        plan_name VARCHAR(120) NOT NULL,
+        price_paid DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+        base_limit INT NOT NULL DEFAULT 5,
+        extra_slots INT NOT NULL DEFAULT 0,
+        extra_paid DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+        is_fixed_limit BOOLEAN NOT NULL DEFAULT TRUE,
+        allow_extra_products BOOLEAN NOT NULL DEFAULT FALSE,
+        extra_tiers_json TEXT NULL,
+        starts_at DATETIME NOT NULL,
+        expires_at DATETIME NOT NULL,
+        payment_ref VARCHAR(120) NULL,
+        status ENUM('Active', 'Expired') NOT NULL DEFAULT 'Active',
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_vs_vendor (vendor_id)
+      )
+    `);
+
+    await query<ResultSetHeader>(`
+      CREATE TABLE IF NOT EXISTS whatsapp_inquiry_logs (
+        id VARCHAR(64) PRIMARY KEY,
+        product_id VARCHAR(64) NOT NULL,
+        product_name VARCHAR(255) NOT NULL,
+        vendor_id VARCHAR(64) NOT NULL,
+        vendor_name VARCHAR(150) NOT NULL,
+        variant VARCHAR(150) NULL,
+        quantity INT NOT NULL DEFAULT 1,
+        price DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+        customer_name VARCHAR(150) NOT NULL,
+        customer_phone VARCHAR(30) NOT NULL,
+        vendor_whatsapp VARCHAR(30) NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      )
+    `);
+
+    const [cnt] = await query<RowDataPacket[]>(`SELECT COUNT(*) AS c FROM seller_plans`);
+    if (Number(cnt?.["c"] || 0) === 0) {
+      const proTiers: ExtraProductTier[] = [
+        { minQty: 6, maxQty: 10, pricePerProduct: 5 },
+        { minQty: 11, maxQty: 50, pricePerProduct: 4 },
+        { minQty: 51, maxQty: null, pricePerProduct: 3 },
+      ];
+      await query<ResultSetHeader>(
+        `INSERT INTO seller_plans (id, name, price, duration_days, base_product_limit, is_fixed_limit, allow_extra_products, extra_tiers_json, is_default, is_active, description)
+         VALUES
+           ('base-plan', 'Base Plan', 100.00, 30, 5, TRUE, FALSE, '[]', TRUE, TRUE, 'Default 30-day starter plan with 5 fixed product slots. Zero per-product commission.'),
+           ('pro-plan', 'Pro Growth Plan', 500.00, 30, 5, FALSE, TRUE, ?, FALSE, TRUE, 'Replace out-of-stock products freely and unlock tiered extra product slots.')`,
+        [JSON.stringify(proTiers)],
+      ).catch(() => {});
+    }
+
+    plansAndLogsEnsured = true;
+  } catch {
+    // Non-fatal if DB offline
+  }
+}
+
+function parseTiersJson(raw: unknown): ExtraProductTier[] {
+  if (!raw) return [];
+  try {
+    const parsed = typeof raw === "string" ? JSON.parse(raw) : raw;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((t) => ({
+        minQty: Math.max(1, Number((t as ExtraProductTier).minQty) || 1),
+        maxQty:
+          (t as ExtraProductTier).maxQty === null || (t as ExtraProductTier).maxQty === undefined
+            ? null
+            : Math.max(1, Number((t as ExtraProductTier).maxQty)),
+        pricePerProduct: Math.max(0, Number((t as ExtraProductTier).pricePerProduct) || 0),
+      }))
+      .sort((a, b) => a.minQty - b.minQty);
+  } catch {
+    return [];
+  }
+}
+
+export async function getSellerPlansInDb(): Promise<SellerPlanRecord[]> {
+  try {
+    await ensureSellerPlansAndLogsTables();
+    const rows = await query<RowDataPacket[]>(
+      `SELECT id, name, price, duration_days, base_product_limit, is_fixed_limit, allow_extra_products, extra_tiers_json, is_default, is_active, description
+       FROM seller_plans
+       ORDER BY price ASC, created_at ASC`,
+    );
+    return rows.map((r) => ({
+      id: String(r["id"]),
+      name: String(r["name"]),
+      price: Number(r["price"]) || 0,
+      durationDays: Number(r["duration_days"]) || 30,
+      baseProductLimit: Number(r["base_product_limit"]) || 5,
+      isFixedLimit: Boolean(Number(r["is_fixed_limit"])),
+      allowExtraProducts: Boolean(Number(r["allow_extra_products"])),
+      extraTiers: parseTiersJson(r["extra_tiers_json"]),
+      isDefault: Boolean(Number(r["is_default"])),
+      isActive: Boolean(Number(r["is_active"])),
+      description: r["description"] ? String(r["description"]) : "",
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export async function saveSellerPlanInDb(data: {
+  id?: string | undefined;
+  name: string;
+  price: number;
+  durationDays: number;
+  baseProductLimit: number;
+  isFixedLimit: boolean;
+  allowExtraProducts: boolean;
+  extraTiers: ExtraProductTier[];
+  isDefault: boolean;
+  isActive: boolean;
+  description?: string | undefined;
+}): Promise<{ success: boolean; plan?: SellerPlanRecord }> {
+  try {
+    await ensureSellerPlansAndLogsTables();
+    const cleanId =
+      data.id?.trim() ||
+      data.name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/(^-|-$)/g, "") +
+        "-" +
+        Date.now().toString(36).slice(-4);
+
+    if (data.isDefault) {
+      await query<ResultSetHeader>(`UPDATE seller_plans SET is_default = FALSE`);
+    }
+
+    const tiersJson = JSON.stringify(data.extraTiers || []);
+    await query<ResultSetHeader>(
+      `INSERT INTO seller_plans (id, name, price, duration_days, base_product_limit, is_fixed_limit, allow_extra_products, extra_tiers_json, is_default, is_active, description)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE
+         name = VALUES(name),
+         price = VALUES(price),
+         duration_days = VALUES(duration_days),
+         base_product_limit = VALUES(base_product_limit),
+         is_fixed_limit = VALUES(is_fixed_limit),
+         allow_extra_products = VALUES(allow_extra_products),
+         extra_tiers_json = VALUES(extra_tiers_json),
+         is_default = VALUES(is_default),
+         is_active = VALUES(is_active),
+         description = VALUES(description)`,
+      [
+        cleanId,
+        data.name.trim(),
+        data.price,
+        data.durationDays,
+        data.baseProductLimit,
+        data.isFixedLimit ? 1 : 0,
+        data.allowExtraProducts ? 1 : 0,
+        tiersJson,
+        data.isDefault ? 1 : 0,
+        data.isActive ? 1 : 0,
+        (data.description || "").trim(),
+      ],
+    );
+
+    return {
+      success: true,
+      plan: {
+        id: cleanId,
+        name: data.name.trim(),
+        price: data.price,
+        durationDays: data.durationDays,
+        baseProductLimit: data.baseProductLimit,
+        isFixedLimit: data.isFixedLimit,
+        allowExtraProducts: data.allowExtraProducts,
+        extraTiers: data.extraTiers || [],
+        isDefault: data.isDefault,
+        isActive: data.isActive,
+        description: (data.description || "").trim(),
+      },
+    };
+  } catch (err) {
+    console.error("[MySQL] saveSellerPlanInDb error:", err);
+    return { success: false };
+  }
+}
+
+export async function deleteSellerPlanInDb(id: string): Promise<boolean> {
+  try {
+    await ensureSellerPlansAndLogsTables();
+    const res = await query<ResultSetHeader>(`DELETE FROM seller_plans WHERE id = ?`, [id]);
+    return res.affectedRows > 0;
+  } catch {
+    return false;
+  }
+}
+
+export async function getVendorPlanStatusInDb(vendorId: string): Promise<VendorPlanStatus | null> {
+  try {
+    await ensureSellerPlansAndLogsTables();
+    const subRows = await query<RowDataPacket[]>(
+      `SELECT id, plan_id, plan_name, price_paid, base_limit, extra_slots, extra_paid, is_fixed_limit, allow_extra_products, extra_tiers_json,
+              DATE_FORMAT(starts_at, '%Y-%m-%d %H:%i') AS starts_at_str,
+              DATE_FORMAT(expires_at, '%Y-%m-%d %H:%i') AS expires_at_str,
+              DATEDIFF(expires_at, NOW()) AS days_left,
+              (expires_at < NOW()) AS is_expired
+       FROM vendor_subscriptions
+       WHERE vendor_id = ?
+       ORDER BY created_at DESC
+       LIMIT 1`,
+      [vendorId],
+    );
+
+    let sub = subRows[0];
+    if (!sub) {
+      const plans = await getSellerPlansInDb();
+      const defPlan = plans.find((p) => p.isDefault && p.isActive) ?? plans.find((p) => p.isActive) ?? plans[0];
+      if (!defPlan) return null;
+      const subId = `sub-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      await query<ResultSetHeader>(
+        `INSERT INTO vendor_subscriptions (id, vendor_id, plan_id, plan_name, price_paid, base_limit, extra_slots, extra_paid, is_fixed_limit, allow_extra_products, extra_tiers_json, starts_at, expires_at, payment_ref, status)
+         VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, NOW(), DATE_ADD(NOW(), INTERVAL ? DAY), 'DEFAULT_PLAN', 'Active')`,
+        [
+          subId,
+          vendorId,
+          defPlan.id,
+          defPlan.name,
+          defPlan.price,
+          defPlan.baseProductLimit,
+          defPlan.isFixedLimit ? 1 : 0,
+          defPlan.allowExtraProducts ? 1 : 0,
+          JSON.stringify(defPlan.extraTiers),
+          defPlan.durationDays,
+        ],
+      );
+      const refreshed = await query<RowDataPacket[]>(
+        `SELECT id, plan_id, plan_name, price_paid, base_limit, extra_slots, extra_paid, is_fixed_limit, allow_extra_products, extra_tiers_json,
+                DATE_FORMAT(starts_at, '%Y-%m-%d %H:%i') AS starts_at_str,
+                DATE_FORMAT(expires_at, '%Y-%m-%d %H:%i') AS expires_at_str,
+                DATEDIFF(expires_at, NOW()) AS days_left,
+                (expires_at < NOW()) AS is_expired
+         FROM vendor_subscriptions WHERE id = ? LIMIT 1`,
+        [subId],
+      );
+      sub = refreshed[0];
+    }
+
+    if (!sub) return null;
+
+    const isFixedLimit = Boolean(Number(sub["is_fixed_limit"]));
+    const baseLimit = Number(sub["base_limit"]) || 5;
+    const extraSlots = Number(sub["extra_slots"]) || 0;
+    const totalLimit = baseLimit + extraSlots;
+
+    let usedSlots = 0;
+    if (isFixedLimit) {
+      const [cnt] = await query<RowDataPacket[]>(
+        `SELECT COUNT(*) AS c FROM products WHERE vendor_id = ?`,
+        [vendorId],
+      );
+      usedSlots = Number(cnt?.["c"] || 0);
+    } else {
+      const [cnt] = await query<RowDataPacket[]>(
+        `SELECT COUNT(*) AS c FROM (
+           SELECT p.id, COALESCE(SUM(s.stock_quantity), 0) AS total_stock
+           FROM products p
+           LEFT JOIN product_skus s ON p.id = s.product_id
+           WHERE p.vendor_id = ?
+           GROUP BY p.id
+           HAVING total_stock > 0
+         ) t`,
+        [vendorId],
+      );
+      usedSlots = Number(cnt?.["c"] || 0);
+    }
+
+    const daysLeft = Math.max(0, Number(sub["days_left"] ?? 0));
+    const isExpired = Boolean(Number(sub["is_expired"]));
+
+    return {
+      subscriptionId: String(sub["id"]),
+      planId: String(sub["plan_id"]),
+      planName: String(sub["plan_name"]),
+      pricePaid: Number(sub["price_paid"]) || 0,
+      baseLimit,
+      extraSlots,
+      extraPaid: Number(sub["extra_paid"]) || 0,
+      totalLimit,
+      usedSlots,
+      remainingSlots: Math.max(0, totalLimit - usedSlots),
+      isFixedLimit,
+      allowExtraProducts: Boolean(Number(sub["allow_extra_products"])),
+      extraTiers: parseTiersJson(sub["extra_tiers_json"]),
+      startsAt: String(sub["starts_at_str"] || ""),
+      expiresAt: String(sub["expires_at_str"] || ""),
+      daysLeft,
+      isExpired,
+    };
+  } catch (err) {
+    console.error("[MySQL] getVendorPlanStatusInDb error:", err);
+    return null;
+  }
+}
+
+export async function subscribeVendorPlanInDb(
+  vendorId: string,
+  planId: string,
+  paymentRef?: string,
+): Promise<{ success: boolean; status?: VendorPlanStatus | null; message?: string }> {
+  try {
+    await ensureSellerPlansAndLogsTables();
+    const plans = await getSellerPlansInDb();
+    const plan = plans.find((p) => p.id === planId);
+    if (!plan) {
+      return { success: false, message: "Selected plan not found." };
+    }
+
+    const prevRows = await query<RowDataPacket[]>(
+      `SELECT expires_at FROM vendor_subscriptions WHERE vendor_id = ? ORDER BY created_at DESC LIMIT 1`,
+      [vendorId],
+    );
+    const nowMs = Date.now();
+    const dayMs = 24 * 60 * 60 * 1000;
+    const cycleMs = plan.durationDays * dayMs;
+
+    let startDateObj = new Date(nowMs);
+    let expireDateObj = new Date(nowMs + cycleMs);
+
+    if (prevRows[0]?.["expires_at"]) {
+      const prevExp = new Date(String(prevRows[0]["expires_at"]));
+      if (!Number.isNaN(prevExp.getTime())) {
+        let cycleStart = prevExp.getTime();
+        let cycleEnd = cycleStart + cycleMs;
+        // Fixed billing cycle: advance in fixed durationDays increments until cycleEnd > now
+        // (e.g. 5 days late on a 30-day plan -> 25 days remaining in the current cycle)
+        while (cycleEnd <= nowMs) {
+          cycleStart = cycleEnd;
+          cycleEnd = cycleStart + cycleMs;
+        }
+        startDateObj = new Date(cycleStart);
+        expireDateObj = new Date(cycleEnd);
+      }
+    }
+
+    const fmtMySqlDt = (d: Date) =>
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;
+
+    const subId = `sub-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    await query<ResultSetHeader>(
+      `UPDATE vendor_subscriptions SET status = 'Expired' WHERE vendor_id = ? AND status = 'Active'`,
+      [vendorId],
+    );
+    await query<ResultSetHeader>(
+      `INSERT INTO vendor_subscriptions (id, vendor_id, plan_id, plan_name, price_paid, base_limit, extra_slots, extra_paid, is_fixed_limit, allow_extra_products, extra_tiers_json, starts_at, expires_at, payment_ref, status)
+       VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, 'Active')`,
+      [
+        subId,
+        vendorId,
+        plan.id,
+        plan.name,
+        plan.price,
+        plan.baseProductLimit,
+        plan.isFixedLimit ? 1 : 0,
+        plan.allowExtraProducts ? 1 : 0,
+        JSON.stringify(plan.extraTiers),
+        fmtMySqlDt(startDateObj),
+        fmtMySqlDt(expireDateObj),
+        paymentRef || `RZP-${Date.now().toString(36).toUpperCase()}`,
+      ],
+    );
+
+    const status = await getVendorPlanStatusInDb(vendorId);
+    return { success: true, status };
+  } catch (err) {
+    console.error("[MySQL] subscribeVendorPlanInDb error:", err);
+    return { success: false, message: "Could not activate plan." };
+  }
+}
+
+export async function purchaseVendorExtraSlotsInDb(
+  vendorId: string,
+  extraCount: number,
+  paymentRef?: string,
+): Promise<{ success: boolean; status?: VendorPlanStatus | null; charged?: number; message?: string }> {
+  try {
+    const current = await getVendorPlanStatusInDb(vendorId);
+    if (!current) {
+      return { success: false, message: "No active seller plan found." };
+    }
+    if (current.isExpired) {
+      return { success: false, message: "Your plan has expired. Please renew first." };
+    }
+    if (!current.allowExtraProducts) {
+      return {
+        success: false,
+        message: "Extra product slots are not allowed on your current plan. Please upgrade to Pro Plan.",
+      };
+    }
+
+    const { totalCost } = calculateExtraProductSlotsPrice(
+      extraCount,
+      current.extraTiers,
+      current.totalLimit,
+    );
+
+    await query<ResultSetHeader>(
+      `UPDATE vendor_subscriptions
+       SET extra_slots = extra_slots + ?,
+           extra_paid = extra_paid + ?,
+           payment_ref = COALESCE(?, payment_ref)
+       WHERE id = ?`,
+      [extraCount, totalCost, paymentRef || null, current.subscriptionId],
+    );
+
+    const updated = await getVendorPlanStatusInDb(vendorId);
+    return { success: true, status: updated, charged: totalCost };
+  } catch (err) {
+    console.error("[MySQL] purchaseVendorExtraSlotsInDb error:", err);
+    return { success: false, message: "Could not purchase extra product slots." };
+  }
+}
+
+export async function logWhatsappInquiryInDb(data: {
+  productId: string;
+  productName: string;
+  vendorId: string;
+  vendorName: string;
+  variant?: string | undefined;
+  quantity: number;
+  price: number;
+  customerName: string;
+  customerPhone: string;
+  vendorWhatsapp: string;
+}): Promise<boolean> {
+  try {
+    await ensureSellerPlansAndLogsTables();
+    const id = `wa-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    await query<ResultSetHeader>(
+      `INSERT INTO whatsapp_inquiry_logs (id, product_id, product_name, vendor_id, vendor_name, variant, quantity, price, customer_name, customer_phone, vendor_whatsapp)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        data.productId,
+        data.productName,
+        data.vendorId,
+        data.vendorName,
+        data.variant || null,
+        data.quantity,
+        data.price,
+        data.customerName,
+        data.customerPhone,
+        data.vendorWhatsapp,
+      ],
+    );
+    return true;
+  } catch (err) {
+    console.error("[MySQL] logWhatsappInquiryInDb error:", err);
+    return false;
+  }
+}
+
+export async function getWhatsappInquiryLogsInDb(): Promise<WhatsappInquiryLogRecord[]> {
+  try {
+    await ensureSellerPlansAndLogsTables();
+    const rows = await query<RowDataPacket[]>(
+      `SELECT id, product_id, product_name, vendor_id, vendor_name, variant, quantity, price, customer_name, customer_phone, vendor_whatsapp,
+              DATE_FORMAT(created_at, '%Y-%m-%d %H:%i') AS created_at_str
+       FROM whatsapp_inquiry_logs
+       ORDER BY created_at DESC
+       LIMIT 300`,
+    );
+    return rows.map((r) => ({
+      id: String(r["id"]),
+      productId: String(r["product_id"]),
+      productName: String(r["product_name"]),
+      vendorId: String(r["vendor_id"]),
+      vendorName: String(r["vendor_name"]),
+      variant: r["variant"] ? String(r["variant"]) : null,
+      quantity: Number(r["quantity"]) || 1,
+      price: Number(r["price"]) || 0,
+      customerName: String(r["customer_name"]),
+      customerPhone: String(r["customer_phone"]),
+      vendorWhatsapp: String(r["vendor_whatsapp"]),
+      createdAt: String(r["created_at_str"] || ""),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+/* ============================================================================
+ * Dynamic Category Page Banners (Rotational)
+ * ========================================================================== */
+
+export interface CategoryBannerRecord {
+  id: string;
+  categoryId: string;
+  title: string;
+  subtitle: string;
+  image: string;
+  ctaText: string;
+  redirectUrl: string;
+  displayOrder: number;
+  isActive: boolean;
+}
+
+let categoryBannersEnsured = false;
+
+async function ensureCategoryBannersTable(): Promise<void> {
+  if (categoryBannersEnsured) return;
+  try {
+    await query<ResultSetHeader>(`
+      CREATE TABLE IF NOT EXISTS category_banners (
+        id VARCHAR(64) PRIMARY KEY,
+        category_id VARCHAR(64) NOT NULL,
+        title VARCHAR(180) NULL,
+        subtitle VARCHAR(300) NULL,
+        image MEDIUMTEXT NOT NULL,
+        cta_text VARCHAR(80) NULL,
+        redirect_url VARCHAR(300) NULL,
+        display_order INT NOT NULL DEFAULT 0,
+        is_active BOOLEAN NOT NULL DEFAULT TRUE,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_cb_cat (category_id)
+      )
+    `);
+    categoryBannersEnsured = true;
+  } catch {
+    // Non-fatal if DB offline
+  }
+}
+
+export async function getCategoryBannersInDb(
+  categoryId?: string,
+): Promise<CategoryBannerRecord[]> {
+  try {
+    await ensureCategoryBannersTable();
+    const rows = categoryId
+      ? await query<RowDataPacket[]>(
+          `SELECT id, category_id, title, subtitle, image, cta_text, redirect_url, display_order, is_active
+           FROM category_banners
+           WHERE category_id = ?
+           ORDER BY display_order ASC, created_at DESC`,
+          [categoryId],
+        )
+      : await query<RowDataPacket[]>(
+          `SELECT id, category_id, title, subtitle, image, cta_text, redirect_url, display_order, is_active
+           FROM category_banners
+           ORDER BY category_id ASC, display_order ASC, created_at DESC`,
+        );
+
+    return rows.map((r) => ({
+      id: String(r["id"]),
+      categoryId: String(r["category_id"]),
+      title: r["title"] ? String(r["title"]) : "",
+      subtitle: r["subtitle"] ? String(r["subtitle"]) : "",
+      image: String(r["image"]),
+      ctaText: r["cta_text"] ? String(r["cta_text"]) : "",
+      redirectUrl: r["redirect_url"] ? String(r["redirect_url"]) : "",
+      displayOrder: Number(r["display_order"]) || 0,
+      isActive: Boolean(Number(r["is_active"])),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+export async function saveCategoryBannerInDb(data: {
+  id?: string | undefined;
+  categoryId: string;
+  title?: string | undefined;
+  subtitle?: string | undefined;
+  image: string;
+  ctaText?: string | undefined;
+  redirectUrl?: string | undefined;
+  displayOrder?: number | undefined;
+  isActive?: boolean | undefined;
+}): Promise<{ success: boolean; banner?: CategoryBannerRecord }> {
+  try {
+    await ensureCategoryBannersTable();
+    const id = data.id?.trim() || `cban-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
+    const displayOrder = Number(data.displayOrder) || 0;
+    const isActive = data.isActive !== false;
+
+    await query<ResultSetHeader>(
+      `INSERT INTO category_banners (id, category_id, title, subtitle, image, cta_text, redirect_url, display_order, is_active)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE
+         category_id = VALUES(category_id),
+         title = VALUES(title),
+         subtitle = VALUES(subtitle),
+         image = VALUES(image),
+         cta_text = VALUES(cta_text),
+         redirect_url = VALUES(redirect_url),
+         display_order = VALUES(display_order),
+         is_active = VALUES(is_active)`,
+      [
+        id,
+        data.categoryId.trim(),
+        (data.title || "").trim(),
+        (data.subtitle || "").trim(),
+        data.image.trim(),
+        (data.ctaText || "").trim(),
+        (data.redirectUrl || "").trim(),
+        displayOrder,
+        isActive ? 1 : 0,
+      ],
+    );
+
+    return {
+      success: true,
+      banner: {
+        id,
+        categoryId: data.categoryId.trim(),
+        title: (data.title || "").trim(),
+        subtitle: (data.subtitle || "").trim(),
+        image: data.image.trim(),
+        ctaText: (data.ctaText || "").trim(),
+        redirectUrl: (data.redirectUrl || "").trim(),
+        displayOrder,
+        isActive,
+      },
+    };
+  } catch (err) {
+    console.error("[MySQL] saveCategoryBannerInDb error:", err);
+    return { success: false };
+  }
+}
+
+export async function deleteCategoryBannerInDb(id: string): Promise<boolean> {
+  try {
+    await ensureCategoryBannersTable();
+    const res = await query<ResultSetHeader>(`DELETE FROM category_banners WHERE id = ?`, [id]);
+    return res.affectedRows > 0;
+  } catch {
+    return false;
   }
 }

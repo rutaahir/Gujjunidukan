@@ -5,6 +5,7 @@ import {
   categories as baseCategories,
   inr,
   type CategoryId,
+  type ProductPaymentMode,
   type ProductVariant,
 } from "@/lib/data";
 import { getProductAttributeConfig } from "@/lib/category-attributes";
@@ -31,6 +32,8 @@ export type ProductWizardPayload = {
   specs: Record<string, string>;
   tag?: string;
   status: "Active" | "Draft";
+  paymentModes?: ProductPaymentMode[];
+  whatsappNumber?: string;
 };
 
 type VariantDraft = {
@@ -229,6 +232,12 @@ export function ProductWizardForm({
           { key: "In the Box", value: "" },
         ],
   );
+  const [paymentModes, setPaymentModes] = useState<ProductPaymentMode[]>(
+    initialData?.paymentModes && initialData.paymentModes.length > 0
+      ? initialData.paymentModes
+      : ["online", "cod"],
+  );
+  const [whatsappNumber, setWhatsappNumber] = useState(initialData?.whatsappNumber ?? "");
 
   const availableSubs = baseCategories.find((c) => c.id === category)?.subs ?? [];
   const resolvedSubcategory =
@@ -439,6 +448,14 @@ export function ProductWizardForm({
     if (resolvedSubcategory && !specsRecord["Subcategory"]) {
       specsRecord["Subcategory"] = resolvedSubcategory;
     }
+    const activePaymentModes: ProductPaymentMode[] =
+      paymentModes.length > 0 ? paymentModes : ["online", "cod"];
+    specsRecord["_paymentModes"] = activePaymentModes.join(",");
+    if (activePaymentModes.includes("whatsapp") && whatsappNumber.trim()) {
+      specsRecord["_whatsappNumber"] = whatsappNumber.trim();
+    } else {
+      delete specsRecord["_whatsappNumber"];
+    }
 
     const resolvedVendorName =
       vendors?.find((v) => v.id === vendorId)?.name || defaultBrand || "Gujju ni Dukan";
@@ -461,6 +478,10 @@ export function ProductWizardForm({
       specs: specsRecord,
       ...(tag.trim() ? { tag: tag.trim() } : {}),
       status: mode === "admin" ? publishStatus : "Draft",
+      paymentModes: activePaymentModes,
+      ...(activePaymentModes.includes("whatsapp") && whatsappNumber.trim()
+        ? { whatsappNumber: whatsappNumber.trim() }
+        : {}),
     });
 
     if (ok !== false) {
@@ -1479,6 +1500,76 @@ export function ProductWizardForm({
                     ))}
                   </div>
                 </div>
+              </div>
+
+              <div className="rounded-2xl border border-border bg-card p-4">
+                <p className="text-sm font-bold text-foreground">
+                  Payment &amp; Customer Inquiry Options *
+                </p>
+                <p className="mt-0.5 text-[11px] text-muted-foreground">
+                  Choose how customers can purchase or inquire about this product on the storefront.
+                  Selecting <b>WhatsApp Inquiry only</b> hides Buy Now / Add to Bag and shows a direct WhatsApp Inquiry button.
+                </p>
+                <div className="mt-3 grid gap-2.5 sm:grid-cols-3">
+                  {(
+                    [
+                      ["online", "Online Payment", "Razorpay, UPI, Cards & Netbanking"],
+                      ["cod", "Cash on Delivery (COD)", "Pay cash when order arrives"],
+                      ["whatsapp", "WhatsApp Inquiry", "Customer submits Name & Phone → WhatsApp"],
+                    ] as const
+                  ).map(([modeKey, title, desc]) => {
+                    const checked = paymentModes.includes(modeKey);
+                    return (
+                      <label
+                        key={modeKey}
+                        className={cn(
+                          "flex cursor-pointer items-start gap-2.5 rounded-2xl border p-3 text-xs transition",
+                          checked
+                            ? "border-gold bg-gold/10 shadow-xs"
+                            : "border-border bg-background hover:border-gold/50",
+                        )}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setPaymentModes((prev) =>
+                                prev.includes(modeKey) ? prev : [...prev, modeKey],
+                              );
+                            } else {
+                              if (paymentModes.length <= 1) {
+                                toast.error("Select at least one payment or inquiry option");
+                                return;
+                              }
+                              setPaymentModes((prev) => prev.filter((m) => m !== modeKey));
+                            }
+                          }}
+                          className="mt-0.5 h-4 w-4 accent-gold"
+                        />
+                        <span>
+                          <span className="block font-bold text-foreground">{title}</span>
+                          <span className="mt-0.5 block text-[10px] text-muted-foreground">
+                            {desc}
+                          </span>
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+                {paymentModes.includes("whatsapp") && (
+                  <label className="mt-3 block text-xs">
+                    <span className="mb-1 block font-semibold text-muted-foreground">
+                      Vendor WhatsApp Number (optional — defaults to your registered phone)
+                    </span>
+                    <input
+                      value={whatsappNumber}
+                      onChange={(e) => setWhatsappNumber(e.target.value)}
+                      placeholder="e.g. 9876543210 or 919876543210"
+                      className="w-full max-w-sm rounded-xl border border-border bg-background px-3.5 py-2 font-mono text-xs outline-none focus:border-gold"
+                    />
+                  </label>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-3 rounded-2xl border border-border/80 bg-pearl-gradient/40 p-4 text-xs sm:grid-cols-4">

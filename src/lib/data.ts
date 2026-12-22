@@ -82,6 +82,7 @@ export type Vendor = {
   followers: number;
   status: "approved" | "pending" | "rejected";
   commission?: number;
+  phone?: string;
 };
 
 export const vendors: Vendor[] = [
@@ -207,6 +208,8 @@ export type ProductVariant = {
   available?: boolean;
 };
 
+export type ProductPaymentMode = "online" | "cod" | "whatsapp";
+
 export type Product = {
   id: string;
   name: string;
@@ -226,6 +229,8 @@ export type Product = {
   description: string;
   specs: Record<string, string>;
   tag?: string;
+  paymentModes?: ProductPaymentMode[];
+  whatsappNumber?: string;
 };
 
 const p = (o: Product) => o;
