@@ -55,6 +55,8 @@ import {
   getVendorPlanStatusInDb,
   subscribeVendorPlanInDb,
   purchaseVendorExtraSlotsInDb,
+  purchaseVendorBannerAddonInDb,
+  getAllVendorSubscriptionsInDb,
   logWhatsappInquiryInDb,
   getWhatsappInquiryLogsInDb,
   getCategoryBannersInDb,
@@ -151,6 +153,8 @@ const sellerAppSchema = z.object({
       selectedPlanName: z.string().max(120).optional(),
       planPricePaid: z.number().min(0).optional(),
       planPaymentRef: z.string().max(120).optional(),
+      includeHomeBanner: z.boolean().optional(),
+      categoryBannerMode: z.enum(["none", "single", "multiple"]).optional(),
     })
     .optional(),
 });
@@ -873,6 +877,11 @@ export const saveSellerPlanFn = createServerFn({ method: "POST" })
       isFixedLimit: boolean;
       allowExtraProducts: boolean;
       extraTiers: { minQty: number; maxQty: number | null; pricePerProduct: number }[];
+      allowHomeBanner?: boolean;
+      homeBannerPrice?: number;
+      allowCategoryBanner?: boolean;
+      categoryBannerSinglePrice?: number;
+      categoryBannerMultiPrice?: number;
       isDefault: boolean;
       isActive: boolean;
       description?: string;
@@ -893,6 +902,11 @@ export const saveSellerPlanFn = createServerFn({ method: "POST" })
               pricePerProduct: z.number().min(0),
             }),
           ),
+          allowHomeBanner: z.boolean().optional(),
+          homeBannerPrice: z.number().min(0).optional(),
+          allowCategoryBanner: z.boolean().optional(),
+          categoryBannerSinglePrice: z.number().min(0).optional(),
+          categoryBannerMultiPrice: z.number().min(0).optional(),
           isDefault: z.boolean(),
           isActive: z.boolean(),
           description: z.string().max(500).optional(),
@@ -916,17 +930,29 @@ export const fetchVendorPlanStatusFn = createServerFn({ method: "GET" })
   });
 
 export const subscribeVendorPlanFn = createServerFn({ method: "POST" })
-  .validator((data: { vendorId: string; planId: string; paymentRef?: string }) =>
-    z
-      .object({
-        vendorId: z.string().min(1),
-        planId: z.string().min(1),
-        paymentRef: z.string().max(120).optional(),
-      })
-      .parse(data),
+  .validator(
+    (data: {
+      vendorId: string;
+      planId: string;
+      paymentRef?: string;
+      includeHomeBanner?: boolean;
+      categoryBannerMode?: "none" | "single" | "multiple";
+    }) =>
+      z
+        .object({
+          vendorId: z.string().min(1),
+          planId: z.string().min(1),
+          paymentRef: z.string().max(120).optional(),
+          includeHomeBanner: z.boolean().optional(),
+          categoryBannerMode: z.enum(["none", "single", "multiple"]).optional(),
+        })
+        .parse(data),
   )
   .handler(async ({ data }) => {
-    return await subscribeVendorPlanInDb(data.vendorId, data.planId, data.paymentRef);
+    return await subscribeVendorPlanInDb(data.vendorId, data.planId, data.paymentRef, {
+      includeHomeBanner: Boolean(data.includeHomeBanner),
+      categoryBannerMode: data.categoryBannerMode ?? "none",
+    });
   });
 
 export const purchaseVendorExtraSlotsFn = createServerFn({ method: "POST" })
@@ -942,6 +968,40 @@ export const purchaseVendorExtraSlotsFn = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     return await purchaseVendorExtraSlotsInDb(data.vendorId, data.extraCount, data.paymentRef);
   });
+
+export const purchaseVendorBannerAddonFn = createServerFn({ method: "POST" })
+  .validator(
+    (data: {
+      vendorId: string;
+      includeHomeBanner?: boolean;
+      categoryBannerMode?: "none" | "single" | "multiple";
+      paymentRef?: string;
+    }) =>
+      z
+        .object({
+          vendorId: z.string().min(1),
+          includeHomeBanner: z.boolean().optional(),
+          categoryBannerMode: z.enum(["none", "single", "multiple"]).optional(),
+          paymentRef: z.string().max(120).optional(),
+        })
+        .parse(data),
+  )
+  .handler(async ({ data }) => {
+    return await purchaseVendorBannerAddonInDb(
+      data.vendorId,
+      {
+        ...(data.includeHomeBanner !== undefined ? { includeHomeBanner: data.includeHomeBanner } : {}),
+        ...(data.categoryBannerMode !== undefined ? { categoryBannerMode: data.categoryBannerMode } : {}),
+      },
+      data.paymentRef,
+    );
+  });
+
+export const fetchAllVendorSubscriptionsFn = createServerFn({ method: "GET" }).handler(
+  async () => {
+    return await getAllVendorSubscriptionsInDb();
+  },
+);
 
 export const logWhatsappInquiryFn = createServerFn({ method: "POST" })
   .validator(
@@ -991,6 +1051,7 @@ export const saveCategoryBannerFn = createServerFn({ method: "POST" })
     (data: {
       id?: string;
       categoryId: string;
+      vendorId?: string;
       title?: string;
       subtitle?: string;
       image: string;
@@ -1003,6 +1064,7 @@ export const saveCategoryBannerFn = createServerFn({ method: "POST" })
         .object({
           id: z.string().optional(),
           categoryId: z.string().trim().min(1).max(64),
+          vendorId: z.string().max(64).optional(),
           title: z.string().max(180).optional(),
           subtitle: z.string().max(300).optional(),
           image: z.string().trim().min(1).max(3000000),

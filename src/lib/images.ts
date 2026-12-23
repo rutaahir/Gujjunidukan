@@ -102,10 +102,27 @@ export function readUploadedImage(file: File, maxDim = 420): Promise<string> {
         ctx.drawImage(image, 0, 0, targetW, targetH);
 
         const keepAlpha = file.type === "image/png" || file.type === "image/webp";
-        const out = keepAlpha
-          ? canvas.toDataURL("image/webp", 0.86)
-          : canvas.toDataURL("image/jpeg", 0.84);
-        resolve(out.length < raw.length ? out : raw);
+        const mime = keepAlpha ? "image/webp" : "image/jpeg";
+        const MAX_DATA_URL_LEN = 700_000;
+
+        let out = canvas.toDataURL(mime, 0.84);
+        if (out.length > MAX_DATA_URL_LEN) {
+          out = canvas.toDataURL(mime, 0.7);
+        }
+        if (out.length > MAX_DATA_URL_LEN) {
+          out = canvas.toDataURL("image/jpeg", 0.58);
+        }
+        if (out.length > MAX_DATA_URL_LEN) {
+          const smallScale = Math.min(1, 960 / Math.max(targetW, targetH));
+          canvas.width = Math.max(1, Math.round(targetW * smallScale));
+          canvas.height = Math.max(1, Math.round(targetH * smallScale));
+          const smallCtx = canvas.getContext("2d");
+          if (smallCtx) {
+            smallCtx.drawImage(image, 0, 0, canvas.width, canvas.height);
+            out = canvas.toDataURL("image/jpeg", 0.65);
+          }
+        }
+        resolve(out.length < raw.length || raw.length > MAX_DATA_URL_LEN ? out : raw);
       };
       image.src = raw;
     };

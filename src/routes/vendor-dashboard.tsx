@@ -35,12 +35,21 @@ import {
 } from "recharts";
 import { toast } from "sonner";
 import { buildVendorGrowthSeries, type VendorGrowthRange } from "@/lib/admin-analytics";
-import { calculateExtraProductSlotsPrice } from "@/lib/pricing";
+import {
+  calculateExtraProductSlotsPrice,
+  calculatePlanTotalWithBanners,
+  calculateRenewalPreview,
+  type CategoryBannerMode,
+} from "@/lib/pricing";
 import { categories as baseCategories, inr, type CategoryId, type Product, type ProductVariant } from "@/lib/data";
 import { getProductAttributeConfig } from "@/lib/category-attributes";
 import { img, readUploadedImage, resolveCategoryImg, resolveImg } from "@/lib/images";
 import { useStore } from "@/lib/store";
 import { DashShell, Panel, Stat, tableCls } from "@/components/shop/DashShell";
+import {
+  RazorpayTestModal,
+  openOfficialRazorpayCheckout,
+} from "@/components/shop/RazorpayTestModal";
 import {
   ProductWizardForm,
   type ProductWizardPayload,
@@ -73,6 +82,12 @@ import {
   fetchVendorPlanStatusFn,
   subscribeVendorPlanFn,
   purchaseVendorExtraSlotsFn,
+  purchaseVendorBannerAddonFn,
+  fetchCategoryBannersFn,
+  saveCategoryBannerFn,
+  deleteCategoryBannerFn,
+  createRazorpayOrderFn,
+  verifyRazorpayPaymentFn,
 } from "@/lib/api";
 import type {
   VendorStats,
@@ -83,6 +98,7 @@ import type {
   CourierServiceRecord,
   SellerPlanRecord,
   VendorPlanStatus,
+  CategoryBannerRecord,
 } from "@/lib/marketplace.server";
 
 const items = [
@@ -148,9 +164,108 @@ function VendorDash() {
   const [growthMetric, setGrowthMetric] = useState<"sales" | "netIncome">("sales");
   const [planStatus, setPlanStatus] = useState<VendorPlanStatus | null>(null);
   const [availablePlans, setAvailablePlans] = useState<SellerPlanRecord[]>([]);
+  const [planBannerSelections, setPlanBannerSelections] = useState<
+    Record<string, { includeHomeBanner: boolean; categoryBannerMode: CategoryBannerMode }>
+  >({});
+  const [vendorBanners, setVendorBanners] = useState<CategoryBannerRecord[]>([]);
+  const [savingVendorBanner, setSavingVendorBanner] = useState(false);
+  const [vendorBannerForm, setVendorBannerForm] = useState({
+    categoryId: "homepage",
+    title: "",
+    subtitle: "",
+    image: "",
+    ctaText: "Explore Now",
+    redirectUrl: "/shop",
+    displayOrder: "0",
+    isActive: true,
+  });
   const [extraSlotInput, setExtraSlotInput] = useState("5");
   const [subscribingPlanId, setSubscribingPlanId] = useState<string | null>(null);
   const [buyingSlots, setBuyingSlots] = useState(false);
+  const [bannerAddonSel, setBannerAddonSel] = useState<{
+    includeHomeBanner: boolean;
+    categoryBannerMode: CategoryBannerMode;
+  }>({ includeHomeBanner: false, categoryBannerMode: "none" });
+  const [buyingBannerAddon, setBuyingBannerAddon] = useState(false);
+  const [multiCatSelection, setMultiCatSelection] = useState<string[]>([]);
+  const [multiCatDrafts, setMultiCatDrafts] = useState<
+    Record<
+      string,
+      { image: string; title: string; subtitle: string; ctaText: string; redirectUrl: string }
+    >
+  >({});
+  const [rzpSim, setRzpSim] = useState<{
+    rzpOrderId: string;
+    amountRupees: number;
+    onVerified: (paymentId: string) => Promise<void>;
+  } | null>(null);
+
+  const startVendorRazorpayCheckout = async ({
+    amountRupees,
+    receiptPrefix,
+    setBusy,
+    onVerified,
+  }: {
+    amountRupees: number;
+    receiptPrefix: string;
+    setBusy: (busy: boolean) => void;
+    onVerified: (paymentId: string) => Promise<void>;
+  }) => {
+    if (amountRupees <= 0) {
+      await onVerified(`FREE-${receiptPrefix}`);
+      return;
+    }
+
+    setBusy(true);
+    try {
+      const order = await createRazorpayOrderFn({
+        data: {
+          amountInRupees: amountRupees,
+          receiptId: `${receiptPrefix}-${Date.now().toString(36).toUpperCase()}`,
+          customerName: bankDetails?.ownerName || storeProfile.name || "Vendor",
+          customerEmail: bankDetails?.email || user?.email || "vendor@gujjunidukan.in",
+        },
+      });
+      setBusy(false);
+
+      if (order.mode === "live_api" && order.keyId) {
+        await openOfficialRazorpayCheckout({
+          keyId: order.keyId,
+          amountPaise: order.amountPaise,
+          razorpayOrderId: order.razorpayOrderId,
+          customerName: bankDetails?.ownerName || storeProfile.name || "Vendor",
+          customerEmail: bankDetails?.email || user?.email || "vendor@gujjunidukan.in",
+          customerPhone: bankDetails?.phone || "",
+          onSuccess: async (payload) => {
+            const ver = await verifyRazorpayPaymentFn({
+              data: {
+                mode: "live_api",
+                razorpayOrderId: payload.razorpayOrderId,
+                razorpayPaymentId: payload.razorpayPaymentId,
+                razorpaySignature: payload.razorpaySignature,
+              },
+            });
+            if (ver.verified) {
+              await onVerified(payload.razorpayPaymentId);
+            } else {
+              toast.error("Payment verification failed.");
+            }
+          },
+          onFailure: (msg) => toast.error(msg),
+          onDismiss: () => toast.info("Payment cancelled"),
+        });
+      } else {
+        setRzpSim({
+          rzpOrderId: order.razorpayOrderId,
+          amountRupees,
+          onVerified,
+        });
+      }
+    } catch {
+      setBusy(false);
+      toast.error("Could not initiate Razorpay payment.");
+    }
+  };
   const [loading, setLoading] = useState(true);
   const [isPending, startTransition] = useTransition();
 
@@ -526,15 +641,24 @@ function VendorDash() {
   const loadDashboardData = async () => {
     try {
       setLoading(true);
-      const [data, courierList, pStatus, plansList] = await Promise.all([
+      const [data, courierList, pStatus, plansList, allBanners] = await Promise.all([
         getVendorDashboardDataFn({ data: vendorId }),
         fetchCourierServicesFn().catch(() => []),
         fetchVendorPlanStatusFn({ data: vendorId }).catch(() => null),
         fetchSellerPlansFn().catch(() => []),
+        fetchCategoryBannersFn().catch(() => []),
       ]);
       setCouriers(courierList);
       setPlanStatus(pStatus);
       setAvailablePlans(plansList.filter((p) => p.isActive));
+      setVendorBanners(allBanners.filter((b) => b.vendorId === vendorId));
+      if (pStatus && !pStatus.hasHomeBanner && pStatus.categoryBannerMode !== "none") {
+        setVendorBannerForm((prev) =>
+          prev.categoryId === "homepage"
+            ? { ...prev, categoryId: baseCategories[0]?.id ?? "fashion" }
+            : prev,
+        );
+      }
       if (data) {
         setStats(data.stats);
         setProducts(data.products);
@@ -559,8 +683,46 @@ function VendorDash() {
     }
   };
 
+  const refreshLivePlans = async () => {
+    try {
+      const [pStatus, plansList] = await Promise.all([
+        fetchVendorPlanStatusFn({ data: vendorId }).catch(() => null),
+        fetchSellerPlansFn().catch(() => []),
+      ]);
+      if (pStatus) setPlanStatus(pStatus);
+      if (plansList.length > 0) {
+        setAvailablePlans(plansList.filter((p) => p.isActive));
+      }
+    } catch {}
+  };
+
   useEffect(() => {
     void loadDashboardData();
+  }, [vendorId]);
+
+  useEffect(() => {
+    if (tab === "plan") {
+      void refreshLivePlans();
+    }
+  }, [tab, vendorId]);
+
+  useEffect(() => {
+    const onFocus = () => void refreshLivePlans();
+    const onVis = () => {
+      if (document.visibilityState === "visible") void refreshLivePlans();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVis);
+    let ch: BroadcastChannel | null = null;
+    try {
+      ch = new BroadcastChannel("gujju-seller-plans");
+      ch.onmessage = () => void refreshLivePlans();
+    } catch {}
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVis);
+      ch?.close();
+    };
   }, [vendorId]);
 
   const handleStockChange = async (productId: string, newStock: number) => {
@@ -2269,7 +2431,7 @@ function VendorDash() {
         <div className="space-y-6">
           {planStatus && (
             <Panel title="Current Subscription &amp; Product Quota">
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
                 <div className="rounded-2xl border border-border bg-background/60 p-4 text-xs">
                   <span className="text-muted-foreground">Active Plan</span>
                   <p className="mt-1 font-display text-xl text-foreground">{planStatus.planName}</p>
@@ -2288,22 +2450,60 @@ function VendorDash() {
                 </div>
                 <div className="rounded-2xl border border-border bg-background/60 p-4 text-xs">
                   <span className="text-muted-foreground">Plan Validity</span>
-                  <p className="mt-1 font-display text-xl text-foreground">
+                  <p
+                    className={cn(
+                      "mt-1 font-display text-xl",
+                      planStatus.isExpired ? "text-sale" : "text-foreground",
+                    )}
+                  >
                     {planStatus.isExpired ? "Expired" : `${planStatus.daysLeft} days left`}
                   </p>
                   <p className="mt-0.5 text-[11px] text-muted-foreground">
-                    Expires: {planStatus.expiresAt}
+                    {planStatus.isExpired ? "Expired on: " : "Expires: "}
+                    {planStatus.expiresAt}
                   </p>
                 </div>
                 <div className="rounded-2xl border border-border bg-background/60 p-4 text-xs">
                   <span className="text-muted-foreground">Extra Product Add-ons</span>
                   <p className="mt-1 font-display text-xl text-foreground">
-                    {planStatus.allowExtraProducts ? "Unlocked" : "Locked"}
+                    {planStatus.isExpired
+                      ? "Locked"
+                      : planStatus.allowExtraProducts
+                        ? "Unlocked"
+                        : "Locked"}
                   </p>
                   <p className="mt-0.5 text-[11px] text-muted-foreground">
-                    {planStatus.allowExtraProducts
-                      ? "Tiered per-product slots enabled"
-                      : "Upgrade to Pro Plan to unlock"}
+                    {planStatus.isExpired
+                      ? "Renew plan to unlock"
+                      : planStatus.allowExtraProducts
+                        ? "Tiered per-product slots enabled"
+                        : "Upgrade to Pro Plan to unlock"}
+                  </p>
+                </div>
+                <div className="rounded-2xl border border-border bg-background/60 p-4 text-xs">
+                  <span className="text-muted-foreground">Banner Add-ons</span>
+                  <p className="mt-1 font-display text-xl text-foreground">
+                    {planStatus.isExpired
+                      ? "Locked"
+                      : planStatus.hasHomeBanner || planStatus.categoryBannerMode !== "none"
+                        ? "Unlocked"
+                        : "None"}
+                  </p>
+                  <p className="mt-0.5 text-[11px] text-muted-foreground">
+                    {planStatus.isExpired
+                      ? "Renew plan to restore banners"
+                      : planStatus.hasHomeBanner || planStatus.categoryBannerMode !== "none"
+                        ? [
+                            planStatus.hasHomeBanner ? "Homepage" : null,
+                            planStatus.categoryBannerMode === "multiple"
+                              ? "Category (Multi)"
+                              : planStatus.categoryBannerMode === "single"
+                                ? "Category (Single)"
+                                : null,
+                          ]
+                            .filter(Boolean)
+                            .join(" + ")
+                        : "Select below when renewing"}
                   </p>
                 </div>
               </div>
@@ -2313,7 +2513,7 @@ function VendorDash() {
           {/* Extra Product Slots Add-on */}
           {planStatus && (
             <Panel title="Add Extra Product Slots">
-              {planStatus.allowExtraProducts ? (
+              {!planStatus.isExpired && planStatus.allowExtraProducts ? (
                 (() => {
                   const extraCount = Math.max(1, Number(extraSlotInput) || 1);
                   const quote = calculateExtraProductSlotsPrice(
@@ -2353,25 +2553,32 @@ function VendorDash() {
                             <button
                               type="button"
                               disabled={buyingSlots}
-                              onClick={async () => {
-                                setBuyingSlots(true);
-                                const res = await purchaseVendorExtraSlotsFn({
-                                  data: {
-                                    vendorId,
-                                    extraCount,
-                                    paymentRef: `RZP-SLOTS-${Date.now().toString(36).toUpperCase()}`,
+                              onClick={() =>
+                                void startVendorRazorpayCheckout({
+                                  amountRupees: quote.totalCost,
+                                  receiptPrefix: "SLOTS",
+                                  setBusy: setBuyingSlots,
+                                  onVerified: async (paymentRef) => {
+                                    setBuyingSlots(true);
+                                    const res = await purchaseVendorExtraSlotsFn({
+                                      data: {
+                                        vendorId,
+                                        extraCount,
+                                        paymentRef,
+                                      },
+                                    });
+                                    setBuyingSlots(false);
+                                    if (res.success && res.status) {
+                                      setPlanStatus(res.status);
+                                      toast.success(
+                                        `Added ${extraCount} extra product slot(s) for ${inr(res.charged ?? quote.totalCost)}!`,
+                                      );
+                                    } else {
+                                      toast.error(res.message || "Could not add extra slots");
+                                    }
                                   },
-                                });
-                                setBuyingSlots(false);
-                                if (res.success && res.status) {
-                                  setPlanStatus(res.status);
-                                  toast.success(
-                                    `Added ${extraCount} extra product slot(s) for ${inr(res.charged ?? quote.totalCost)}!`,
-                                  );
-                                } else {
-                                  toast.error(res.message || "Could not add extra slots");
-                                }
-                              }}
+                                })
+                              }
                               className="rounded-full bg-gold-gradient px-6 py-2.5 text-xs font-bold text-navy shadow-gold disabled:opacity-50"
                             >
                               {buyingSlots
@@ -2408,10 +2615,14 @@ function VendorDash() {
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs">
                   <div>
                     <p className="font-bold text-foreground">
-                      Extra product slots are locked on {planStatus.planName}
+                      {planStatus.isExpired
+                        ? `Plan Expired (${planStatus.planName}) — Extra Slots Locked`
+                        : `Extra product slots are locked on ${planStatus.planName}`}
                     </p>
                     <p className="mt-0.5 text-muted-foreground">
-                      Base plan has a fixed {planStatus.baseLimit}-product limit. Upgrade to a Pro plan below to replace out-of-stock products and unlock tiered extra product slots.
+                      {planStatus.isExpired
+                        ? "Your subscription has expired. Renew your plan below to unlock your catalog, extra product slots, and purchased banners."
+                        : `Base plan has a fixed ${planStatus.baseLimit}-product limit. Upgrade to a Pro plan below to replace out-of-stock products and unlock tiered extra product slots.`}
                     </p>
                   </div>
                 </div>
@@ -2419,19 +2630,285 @@ function VendorDash() {
             </Panel>
           )}
 
+          {/* Add Banner Placement Add-on (for Active Plan) */}
+          {planStatus &&
+            !planStatus.isExpired &&
+            (() => {
+              const currentPlan = availablePlans.find((p) => p.id === planStatus.planId);
+              if (!currentPlan || (!currentPlan.allowHomeBanner && !currentPlan.allowCategoryBanner)) {
+                return null;
+              }
+              const homeAvailable = currentPlan.allowHomeBanner && !planStatus.hasHomeBanner;
+              const catAvailable =
+                currentPlan.allowCategoryBanner && planStatus.categoryBannerMode !== "multiple";
+
+              const addHomeCost =
+                homeAvailable && bannerAddonSel.includeHomeBanner
+                  ? Math.max(0, Number(currentPlan.homeBannerPrice) || 0)
+                  : 0;
+              let addCatCost = 0;
+              if (catAvailable) {
+                if (
+                  planStatus.categoryBannerMode === "none" &&
+                  bannerAddonSel.categoryBannerMode === "single"
+                ) {
+                  addCatCost = Math.max(0, Number(currentPlan.categoryBannerSinglePrice) || 0);
+                } else if (
+                  planStatus.categoryBannerMode === "none" &&
+                  bannerAddonSel.categoryBannerMode === "multiple"
+                ) {
+                  addCatCost = Math.max(0, Number(currentPlan.categoryBannerMultiPrice) || 0);
+                } else if (
+                  planStatus.categoryBannerMode === "single" &&
+                  bannerAddonSel.categoryBannerMode === "multiple"
+                ) {
+                  addCatCost = Math.max(
+                    0,
+                    (Number(currentPlan.categoryBannerMultiPrice) || 0) -
+                      (Number(currentPlan.categoryBannerSinglePrice) || 0),
+                  );
+                }
+              }
+              const addonTotal = addHomeCost + addCatCost;
+              const hasSelection =
+                (homeAvailable && bannerAddonSel.includeHomeBanner) ||
+                (catAvailable &&
+                  bannerAddonSel.categoryBannerMode !== "none" &&
+                  bannerAddonSel.categoryBannerMode !== planStatus.categoryBannerMode);
+
+              return (
+                <Panel title="Add Banner Placement Add-ons">
+                  <div className="grid gap-4 text-xs lg:grid-cols-[1.2fr_0.8fr]">
+                    <div className="space-y-2.5">
+                      {currentPlan.allowHomeBanner && (
+                        <label
+                          className={cn(
+                            "flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5",
+                            planStatus.hasHomeBanner
+                              ? "cursor-not-allowed border-emerald-500/30 bg-emerald-500/5 opacity-70"
+                              : "cursor-pointer border-border bg-background/70 hover:border-gold",
+                          )}
+                        >
+                          <span className="flex items-center gap-2.5 font-medium text-foreground">
+                            <input
+                              type="checkbox"
+                              disabled={planStatus.hasHomeBanner}
+                              checked={planStatus.hasHomeBanner || bannerAddonSel.includeHomeBanner}
+                              onChange={(e) =>
+                                setBannerAddonSel((prev) => ({
+                                  ...prev,
+                                  includeHomeBanner: e.target.checked,
+                                }))
+                              }
+                              className="h-4 w-4 accent-gold"
+                            />
+                            Show Banner on Homepage
+                          </span>
+                          <span className="font-mono font-bold text-navy">
+                            {planStatus.hasHomeBanner
+                              ? "Purchased ✓"
+                              : `+${inr(currentPlan.homeBannerPrice ?? 0)}`}
+                          </span>
+                        </label>
+                      )}
+
+                      {currentPlan.allowCategoryBanner && (
+                        <div
+                          className={cn(
+                            "space-y-2 rounded-xl border px-3.5 py-2.5",
+                            planStatus.categoryBannerMode === "multiple"
+                              ? "border-emerald-500/30 bg-emerald-500/5 opacity-70"
+                              : "border-border bg-background/70",
+                          )}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-medium text-foreground">
+                              Show Banner on Category Pages
+                            </span>
+                            {planStatus.categoryBannerMode === "multiple" && (
+                              <span className="font-mono font-bold text-emerald-700">
+                                Multiple Purchased ✓
+                              </span>
+                            )}
+                            {planStatus.categoryBannerMode === "single" && (
+                              <span className="font-mono text-[11px] font-bold text-navy">
+                                Single Purchased ✓ (Upgrade to Multiple below)
+                              </span>
+                            )}
+                          </div>
+
+                          {planStatus.categoryBannerMode !== "multiple" && (
+                            <div className="grid grid-cols-2 gap-2">
+                              {planStatus.categoryBannerMode === "none" && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setBannerAddonSel((prev) => ({
+                                      ...prev,
+                                      categoryBannerMode:
+                                        prev.categoryBannerMode === "single" ? "none" : "single",
+                                    }))
+                                  }
+                                  className={cn(
+                                    "rounded-xl border px-3 py-2 text-left text-[11px]",
+                                    bannerAddonSel.categoryBannerMode === "single"
+                                      ? "border-navy bg-navy/[0.06] font-bold text-navy"
+                                      : "border-border bg-card hover:border-gold",
+                                  )}
+                                >
+                                  Single Category (+{inr(currentPlan.categoryBannerSinglePrice ?? 0)})
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setBannerAddonSel((prev) => ({
+                                    ...prev,
+                                    categoryBannerMode:
+                                      prev.categoryBannerMode === "multiple" ? "none" : "multiple",
+                                  }))
+                                }
+                                className={cn(
+                                  "rounded-xl border px-3 py-2 text-left text-[11px]",
+                                  bannerAddonSel.categoryBannerMode === "multiple"
+                                    ? "border-navy bg-navy/[0.06] font-bold text-navy"
+                                    : "border-border bg-card hover:border-gold",
+                                )}
+                              >
+                                {planStatus.categoryBannerMode === "single"
+                                  ? `Upgrade to Multiple (+${inr(
+                                      Math.max(
+                                        0,
+                                        (currentPlan.categoryBannerMultiPrice ?? 0) -
+                                          (currentPlan.categoryBannerSinglePrice ?? 0),
+                                      ),
+                                    )})`
+                                  : `Multiple Categories (+${inr(currentPlan.categoryBannerMultiPrice ?? 0)})`}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex flex-col justify-between rounded-2xl border border-border bg-background/60 p-4">
+                      <div>
+                        <p className="font-bold uppercase tracking-wider text-muted-foreground">
+                          Add-on Checkout
+                        </p>
+                        <p className="mt-1 text-[11px] text-muted-foreground">
+                          {planStatus.hasHomeBanner && planStatus.categoryBannerMode === "multiple"
+                            ? "All banner placements are unlocked on your active plan. Upload your banners below!"
+                            : "Select any additional banner placement on the left to unlock it immediately on your dashboard."}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!hasSelection || buyingBannerAddon}
+                        onClick={() =>
+                          void startVendorRazorpayCheckout({
+                            amountRupees: addonTotal,
+                            receiptPrefix: "BANNER",
+                            setBusy: setBuyingBannerAddon,
+                            onVerified: async (paymentRef) => {
+                              setBuyingBannerAddon(true);
+                              const res = await purchaseVendorBannerAddonFn({
+                                data: {
+                                  vendorId,
+                                  includeHomeBanner: homeAvailable && bannerAddonSel.includeHomeBanner,
+                                  categoryBannerMode: catAvailable
+                                    ? bannerAddonSel.categoryBannerMode
+                                    : "none",
+                                  paymentRef,
+                                },
+                              });
+                              setBuyingBannerAddon(false);
+                              if (res.success && res.status) {
+                                setPlanStatus(res.status);
+                                setBannerAddonSel({
+                                  includeHomeBanner: false,
+                                  categoryBannerMode: "none",
+                                });
+                                if (res.status.hasHomeBanner) {
+                                  setVendorBannerForm((prev) => ({
+                                    ...prev,
+                                    categoryId: "homepage",
+                                  }));
+                                } else if (res.status.categoryBannerMode !== "none") {
+                                  setVendorBannerForm((prev) => ({
+                                    ...prev,
+                                    categoryId: baseCategories[0]?.id ?? "fashion",
+                                  }));
+                                }
+                                toast.success(
+                                  "Banner add-on unlocked! You can upload your banners below.",
+                                );
+                              } else {
+                                toast.error(res.message || "Could not unlock banner add-on");
+                              }
+                            },
+                          })
+                        }
+                        className="mt-4 w-full rounded-full bg-gold-gradient py-2.5 text-xs font-bold text-navy shadow-gold disabled:cursor-not-allowed disabled:opacity-45"
+                      >
+                        {buyingBannerAddon
+                          ? "Processing..."
+                          : hasSelection
+                            ? `Pay ${inr(addonTotal)} & Unlock Banner Add-on`
+                            : "Select an Add-on"}
+                      </button>
+                    </div>
+                  </div>
+                </Panel>
+              );
+            })()}
+
           {/* Available Plans */}
           <Panel title="Available Seller Plans (Upgrade or Renew)">
             <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
               {availablePlans.map((pl) => {
                 const isCurrent = planStatus?.planId === pl.id && !planStatus.isExpired;
+                const activePlanRecord = availablePlans.find((p) => p.id === planStatus?.planId);
+                const isLowerWhileActive =
+                  Boolean(planStatus && !planStatus.isExpired && !isCurrent) &&
+                  pl.price <= (activePlanRecord?.price ?? 0);
+                const isLockedCard = isCurrent || isLowerWhileActive;
+                const sel = planBannerSelections[pl.id] ?? {
+                  includeHomeBanner: false,
+                  categoryBannerMode: "none" as CategoryBannerMode,
+                };
+                const pricing = calculatePlanTotalWithBanners(
+                  pl.price,
+                  {
+                    allowHomeBanner: pl.allowHomeBanner,
+                    homeBannerPrice: pl.homeBannerPrice,
+                    allowCategoryBanner: pl.allowCategoryBanner,
+                    categoryBannerSinglePrice: pl.categoryBannerSinglePrice,
+                    categoryBannerMultiPrice: pl.categoryBannerMultiPrice,
+                  },
+                  sel,
+                );
+                const updateSel = (
+                  patch: Partial<{
+                    includeHomeBanner: boolean;
+                    categoryBannerMode: CategoryBannerMode;
+                  }>,
+                ) => {
+                  setPlanBannerSelections((prev) => ({
+                    ...prev,
+                    [pl.id]: { ...sel, ...patch },
+                  }));
+                };
                 return (
                   <div
                     key={pl.id}
                     className={cn(
-                      "flex flex-col justify-between rounded-2xl border p-5 text-xs",
+                      "flex flex-col justify-between rounded-2xl border p-5 text-xs transition",
                       isCurrent
-                        ? "border-gold bg-[#faf6ef] shadow-sm"
-                        : "border-border bg-card",
+                        ? "border-gold/60 bg-[#faf6ef]/70 opacity-65 saturate-75 select-none"
+                        : isLowerWhileActive
+                          ? "border-border bg-card opacity-55 select-none"
+                          : "border-border bg-card",
                     )}
                   >
                     <div>
@@ -2467,46 +2944,676 @@ function VendorDash() {
                             : "No extra product add-ons"}
                         </li>
                       </ul>
+
+                      {(pl.allowHomeBanner || pl.allowCategoryBanner) && (
+                        <div className="mt-3 space-y-2 border-t border-border pt-3 text-[11px]">
+                          <p className="font-semibold uppercase tracking-wider text-muted-foreground">
+                            Banner Placement Add-ons
+                          </p>
+                          {pl.allowHomeBanner && (
+                            <label className="flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-border bg-background/70 px-2.5 py-2">
+                              <span className="flex items-center gap-2 font-medium text-foreground">
+                                <input
+                                  type="checkbox"
+                                  checked={sel.includeHomeBanner}
+                                  onChange={(e) =>
+                                    updateSel({ includeHomeBanner: e.target.checked })
+                                  }
+                                  className="h-3.5 w-3.5 accent-gold"
+                                />
+                                Show Banner on Homepage
+                              </span>
+                              <span className="font-mono font-bold text-navy">
+                                +{inr(pl.homeBannerPrice ?? 0)}
+                              </span>
+                            </label>
+                          )}
+
+                          {pl.allowCategoryBanner && (
+                            <div className="space-y-1.5 rounded-xl border border-border bg-background/70 px-2.5 py-2">
+                              <label className="flex cursor-pointer items-center gap-2 font-medium text-foreground">
+                                <input
+                                  type="checkbox"
+                                  checked={sel.categoryBannerMode !== "none"}
+                                  onChange={(e) =>
+                                    updateSel({
+                                      categoryBannerMode: e.target.checked ? "single" : "none",
+                                    })
+                                  }
+                                  className="h-3.5 w-3.5 accent-gold"
+                                />
+                                Show Banner on Category Pages
+                              </label>
+                              {sel.categoryBannerMode !== "none" && (
+                                <div className="grid grid-cols-2 gap-1.5 pl-5 pt-0.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => updateSel({ categoryBannerMode: "single" })}
+                                    className={cn(
+                                      "rounded-lg border px-2 py-1 text-left text-[10px]",
+                                      sel.categoryBannerMode === "single"
+                                        ? "border-navy bg-navy/[0.06] font-bold text-navy"
+                                        : "border-border bg-card",
+                                    )}
+                                  >
+                                    Single (+{inr(pl.categoryBannerSinglePrice ?? 0)})
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => updateSel({ categoryBannerMode: "multiple" })}
+                                    className={cn(
+                                      "rounded-lg border px-2 py-1 text-left text-[10px]",
+                                      sel.categoryBannerMode === "multiple"
+                                        ? "border-navy bg-navy/[0.06] font-bold text-navy"
+                                        : "border-border bg-card",
+                                    )}
+                                  >
+                                    Multiple (+{inr(pl.categoryBannerMultiPrice ?? 0)})
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
+                    {(() => {
+                      const renewalPreview = calculateRenewalPreview(
+                        planStatus?.expiresAt,
+                        pl.durationDays,
+                      );
+                      return (
+                        <div
+                          className={cn(
+                            "mt-4 rounded-xl border px-3 py-2 text-[11px]",
+                            renewalPreview.isCurrentlyExpired && renewalPreview.lateDays > 0
+                              ? "border-amber-500/40 bg-amber-500/10 text-amber-900"
+                              : "border-border bg-background/70 text-muted-foreground",
+                          )}
+                        >
+                          {renewalPreview.isCurrentlyExpired && renewalPreview.lateDays > 0 ? (
+                            <>
+                              <b className="text-amber-900">
+                                {renewalPreview.lateDays} day(s) late:
+                              </b>{" "}
+                              Fixed {pl.durationDays}-day cycle → you will get{" "}
+                              <b>{renewalPreview.daysGained} days</b> of validity.
+                            </>
+                          ) : planStatus && !planStatus.isExpired ? (
+                            <>
+                              Extends validity by <b>+{renewalPreview.daysGained} days</b>{" "}
+                              (new total: <b>{renewalPreview.newTotalDaysLeft} days left</b>).
+                            </>
+                          ) : (
+                            <>
+                              You will get <b>{renewalPreview.daysGained} days</b> of validity.
+                            </>
+                          )}
+                        </div>
+                      );
+                    })()}
                     <button
                       type="button"
-                      disabled={subscribingPlanId === pl.id}
-                      onClick={async () => {
-                        setSubscribingPlanId(pl.id);
-                        const res = await subscribeVendorPlanFn({
-                          data: {
-                            vendorId,
-                            planId: pl.id,
-                            paymentRef: `RZP-PLAN-${Date.now().toString(36).toUpperCase()}`,
+                      disabled={subscribingPlanId === pl.id || isLockedCard}
+                      onClick={() =>
+                        void startVendorRazorpayCheckout({
+                          amountRupees: pricing.totalPayable,
+                          receiptPrefix: "PLAN",
+                          setBusy: (busy) => setSubscribingPlanId(busy ? pl.id : null),
+                          onVerified: async (paymentRef) => {
+                            setSubscribingPlanId(pl.id);
+                            const res = await subscribeVendorPlanFn({
+                              data: {
+                                vendorId,
+                                planId: pl.id,
+                                paymentRef,
+                                includeHomeBanner: Boolean(pl.allowHomeBanner && sel.includeHomeBanner),
+                                categoryBannerMode: pl.allowCategoryBanner ? sel.categoryBannerMode : "none",
+                              },
+                            });
+                            setSubscribingPlanId(null);
+                            if (res.success && res.status) {
+                              setPlanStatus(res.status);
+                              if (res.status.hasHomeBanner) {
+                                setVendorBannerForm((prev) => ({
+                                  ...prev,
+                                  categoryId: "homepage",
+                                }));
+                              } else if (res.status.categoryBannerMode !== "none") {
+                                setVendorBannerForm((prev) =>
+                                  prev.categoryId === "homepage"
+                                    ? { ...prev, categoryId: baseCategories[0]?.id ?? "fashion" }
+                                    : prev,
+                                );
+                              }
+                              toast.success(
+                                `${pl.name} activated! Valid for ${res.status.daysLeft} days (Expires ${res.status.expiresAt}).`,
+                              );
+                            } else {
+                              toast.error(res.message || "Could not activate plan");
+                            }
                           },
-                        });
-                        setSubscribingPlanId(null);
-                        if (res.success && res.status) {
-                          setPlanStatus(res.status);
-                          toast.success(
-                            `${pl.name} activated for ${pl.durationDays} days!`,
-                          );
-                        } else {
-                          toast.error(res.message || "Could not activate plan");
-                        }
-                      }}
+                        })
+                      }
                       className={cn(
-                        "mt-5 w-full rounded-full py-2.5 text-xs font-bold transition disabled:opacity-50",
+                        "mt-5 w-full rounded-full py-2.5 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-50",
                         isCurrent
-                          ? "border border-navy bg-background text-navy hover:bg-navy hover:text-pearl"
-                          : "bg-gold-gradient text-navy shadow-gold",
+                          ? "border border-emerald-600/40 bg-emerald-500/10 text-emerald-800"
+                          : isLowerWhileActive
+                            ? "border border-border bg-muted text-muted-foreground"
+                            : "bg-gold-gradient text-navy shadow-gold",
                       )}
                     >
                       {subscribingPlanId === pl.id
-                        ? "Activating..."
+                        ? "Processing..."
                         : isCurrent
-                          ? `Renew ${pl.name} (${inr(pl.price)})`
-                          : `Upgrade to ${pl.name} (${inr(pl.price)})`}
+                          ? `Purchased & Active (${planStatus?.daysLeft ?? 0} days left)`
+                          : isLowerWhileActive
+                            ? "Included in Your Higher Plan"
+                            : planStatus?.isExpired
+                              ? `Pay & Renew ${pl.name} (${inr(pricing.totalPayable)})`
+                              : `Pay & Upgrade to ${pl.name} (${inr(pricing.totalPayable)})`}
                     </button>
                   </div>
                 );
               })}
             </div>
+          </Panel>
+
+          {/* Vendor Banner Management (based on purchased plan add-ons) */}
+          <Panel title={`My Purchased Banners (${vendorBanners.length})`}>
+            {!planStatus ||
+            planStatus.isExpired ||
+            (!planStatus.hasHomeBanner && planStatus.categoryBannerMode === "none") ? (
+              <div className="rounded-2xl border border-dashed border-border bg-background/60 p-5 text-xs text-muted-foreground">
+                <p className="font-semibold text-foreground">
+                  No active banner placement add-on on your current plan.
+                </p>
+                <p className="mt-1">
+                  To showcase your store banner on the Homepage or Category Pages, select the{" "}
+                  <b>Show Banner on Homepage</b> or <b>Show Banner on Category Pages</b> checkbox when upgrading or renewing a plan above.
+                </p>
+              </div>
+            ) : (
+              <div className="grid gap-6 lg:grid-cols-[1fr_1.15fr] text-xs">
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!vendorBannerForm.image.trim()) {
+                      toast.error("Please upload a banner image or paste an image URL.");
+                      return;
+                    }
+                    const isHomeTarget = vendorBannerForm.categoryId === "homepage";
+                    if (isHomeTarget && !planStatus.hasHomeBanner) {
+                      toast.error("Your plan does not include Homepage Banner placement.");
+                      return;
+                    }
+                    if (!isHomeTarget && planStatus.categoryBannerMode === "none") {
+                      toast.error("Your plan does not include Category Page Banner placement.");
+                      return;
+                    }
+                    const existingCategoryCount = vendorBanners.filter(
+                      (b) => b.categoryId !== "homepage",
+                    ).length;
+                    if (
+                      !isHomeTarget &&
+                      planStatus.categoryBannerMode === "single" &&
+                      existingCategoryCount >= 1
+                    ) {
+                      toast.error(
+                        "Single Category add-on allows 1 category banner. Delete the existing one first or upgrade to Multiple Categories.",
+                      );
+                      return;
+                    }
+
+                    setSavingVendorBanner(true);
+                    const res = await saveCategoryBannerFn({
+                      data: {
+                        categoryId: vendorBannerForm.categoryId,
+                        vendorId,
+                        title: vendorBannerForm.title.trim(),
+                        subtitle: vendorBannerForm.subtitle.trim(),
+                        image: vendorBannerForm.image.trim(),
+                        ctaText: vendorBannerForm.ctaText.trim() || "Explore Now",
+                        redirectUrl: vendorBannerForm.redirectUrl.trim() || "/shop",
+                        displayOrder: Math.max(0, Number(vendorBannerForm.displayOrder) || 0),
+                        isActive: vendorBannerForm.isActive,
+                      },
+                    });
+                    setSavingVendorBanner(false);
+                    if (res.success && res.banner) {
+                      setVendorBanners((prev) => [res.banner!, ...prev]);
+                      setVendorBannerForm((prev) => ({
+                        ...prev,
+                        title: "",
+                        subtitle: "",
+                        image: "",
+                      }));
+                      toast.success("Banner published!");
+                    } else {
+                      toast.error(res.error || "Could not save banner");
+                    }
+                  }}
+                  className="space-y-3 rounded-2xl border border-border bg-card p-4"
+                >
+                  <div className="flex flex-wrap items-center gap-2 rounded-xl border border-gold/40 bg-[#faf6ef] px-3 py-2 text-[11px] font-semibold text-navy">
+                    <span>Entitled Placements:</span>
+                    {planStatus.hasHomeBanner && (
+                      <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-emerald-700">
+                        Homepage Banner
+                      </span>
+                    )}
+                    {planStatus.categoryBannerMode !== "none" && (
+                      <span className="rounded-full bg-navy/10 px-2 py-0.5 text-navy">
+                        Category Pages (
+                        {planStatus.categoryBannerMode === "multiple" ? "Multiple" : "Single (max 1)"})
+                      </span>
+                    )}
+                  </div>
+
+                  <label className="block">
+                    <span className="mb-1 block font-semibold text-muted-foreground">
+                      Banner Placement Target *
+                    </span>
+                    <select
+                      value={vendorBannerForm.categoryId}
+                      onChange={(e) =>
+                        setVendorBannerForm({ ...vendorBannerForm, categoryId: e.target.value })
+                      }
+                      className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs outline-none focus:border-gold"
+                    >
+                      {planStatus.hasHomeBanner && (
+                        <option value="homepage">Homepage Promotional Banner</option>
+                      )}
+                      {planStatus.categoryBannerMode !== "none" &&
+                        (catalogCategories.length ? catalogCategories : baseCategories).map((c) => (
+                          <option key={c.id} value={c.id}>
+                            Category: {c.name}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+
+                  {planStatus.categoryBannerMode === "multiple" &&
+                  vendorBannerForm.categoryId !== "homepage" ? (
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-semibold text-muted-foreground">
+                          Select Categories (Category-wise Upload) *
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const allCats = (
+                                catalogCategories.length ? catalogCategories : baseCategories
+                              ).map((c) => c.id);
+                              setMultiCatSelection(allCats);
+                            }}
+                            className="text-[11px] font-semibold text-navy underline"
+                          >
+                            Select All
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setMultiCatSelection([])}
+                            className="text-[11px] font-semibold text-muted-foreground underline"
+                          >
+                            Clear
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap gap-2">
+                        {(catalogCategories.length ? catalogCategories : baseCategories).map((c) => {
+                          const checked = multiCatSelection.includes(c.id);
+                          return (
+                            <label
+                              key={c.id}
+                              className={cn(
+                                "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-1.5 text-[11px] font-semibold transition",
+                                checked
+                                  ? "border-navy bg-navy text-pearl"
+                                  : "border-border bg-background text-foreground hover:border-gold",
+                              )}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setMultiCatSelection((prev) => [...prev, c.id]);
+                                  } else {
+                                    setMultiCatSelection((prev) => prev.filter((id) => id !== c.id));
+                                  }
+                                }}
+                                className="hidden"
+                              />
+                              {c.name}
+                            </label>
+                          );
+                        })}
+                      </div>
+
+                      {multiCatSelection.length > 0 && (
+                        <div className="space-y-2.5 rounded-xl border border-border bg-background/60 p-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[11px] font-bold text-navy">
+                              Upload Banner per Selected Category ({multiCatSelection.length})
+                            </span>
+                            {multiCatSelection.length > 1 &&
+                              multiCatDrafts[multiCatSelection[0]!]?.image && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const firstImg =
+                                      multiCatDrafts[multiCatSelection[0]!]?.image || "";
+                                    if (!firstImg) return;
+                                    setMultiCatDrafts((prev) => {
+                                      const next = { ...prev };
+                                      for (const cid of multiCatSelection) {
+                                        const cur = next[cid] ?? {
+                                          image: "",
+                                          title: "",
+                                          subtitle: "",
+                                          ctaText: "Explore Now",
+                                          redirectUrl: `/shop?cat=${cid}`,
+                                        };
+                                        next[cid] = { ...cur, image: firstImg };
+                                      }
+                                      return next;
+                                    });
+                                    toast.success("Copied first banner image to all selected categories");
+                                  }}
+                                  className="text-[11px] font-semibold text-gold-deep underline"
+                                >
+                                  Use 1st Image for All
+                                </button>
+                              )}
+                          </div>
+
+                          {multiCatSelection.map((cid) => {
+                            const catName =
+                              (catalogCategories.length ? catalogCategories : baseCategories).find(
+                                (c) => c.id === cid,
+                              )?.name ?? cid;
+                            const draft = multiCatDrafts[cid] ?? {
+                              image: "",
+                              title: "",
+                              subtitle: "",
+                              ctaText: "Explore Now",
+                              redirectUrl: `/shop?cat=${cid}`,
+                            };
+                            const updateDraft = (patch: Partial<typeof draft>) =>
+                              setMultiCatDrafts((prev) => ({
+                                ...prev,
+                                [cid]: { ...draft, ...patch },
+                              }));
+                            return (
+                              <div
+                                key={cid}
+                                className="space-y-2 rounded-xl border border-border bg-card p-3"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-semibold text-navy">{catName}</span>
+                                  {draft.image && (
+                                    <img
+                                      src={resolveImg(draft.image)}
+                                      alt={catName}
+                                      className="h-8 w-16 rounded border border-border object-cover"
+                                    />
+                                  )}
+                                </div>
+                                <div className="flex gap-2">
+                                  <input
+                                    value={draft.image}
+                                    onChange={(e) => updateDraft({ image: e.target.value })}
+                                    placeholder={`Banner image URL for ${catName}...`}
+                                    className="flex-1 rounded-xl border border-border bg-background px-3 py-1.5 text-xs outline-none focus:border-gold"
+                                  />
+                                  <label className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-border bg-background px-3 py-1.5 text-xs font-semibold hover:border-gold">
+                                    <Upload className="h-3.5 w-3.5" />
+                                    Upload
+                                    <input
+                                      type="file"
+                                      accept="image/*"
+                                      className="hidden"
+                                      onChange={async (e) => {
+                                        const f = e.target.files?.[0];
+                                        if (!f) return;
+                                        try {
+                                          const dataUrl = await readUploadedImage(f, 1380);
+                                          updateDraft({ image: dataUrl });
+                                          toast.success(`${catName} banner ready`);
+                                        } catch {
+                                          toast.error("Could not process image");
+                                        }
+                                      }}
+                                    />
+                                  </label>
+                                </div>
+                                <div className="grid gap-2 sm:grid-cols-2">
+                                  <input
+                                    value={draft.title}
+                                    onChange={(e) => updateDraft({ title: e.target.value })}
+                                    placeholder="Headline title (optional)"
+                                    className="rounded-xl border border-border bg-background px-3 py-1.5 text-xs outline-none focus:border-gold"
+                                  />
+                                  <input
+                                    value={draft.subtitle}
+                                    onChange={(e) => updateDraft({ subtitle: e.target.value })}
+                                    placeholder="Subtitle (optional)"
+                                    className="rounded-xl border border-border bg-background px-3 py-1.5 text-xs outline-none focus:border-gold"
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })}
+
+                          <button
+                            type="button"
+                            disabled={savingVendorBanner}
+                            onClick={async () => {
+                              const missing = multiCatSelection.filter(
+                                (cid) => !multiCatDrafts[cid]?.image?.trim(),
+                              );
+                              if (missing.length > 0) {
+                                toast.error("Please upload or paste a banner image for each selected category.");
+                                return;
+                              }
+                              setSavingVendorBanner(true);
+                              const savedList: CategoryBannerRecord[] = [];
+                              for (const cid of multiCatSelection) {
+                                const d = multiCatDrafts[cid]!;
+                                const res = await saveCategoryBannerFn({
+                                  data: {
+                                    categoryId: cid,
+                                    vendorId,
+                                    title: d.title.trim(),
+                                    subtitle: d.subtitle.trim(),
+                                    image: d.image.trim(),
+                                    ctaText: d.ctaText.trim() || "Explore Now",
+                                    redirectUrl: d.redirectUrl.trim() || `/shop?cat=${cid}`,
+                                    displayOrder: 0,
+                                    isActive: true,
+                                  },
+                                });
+                                if (res.success && res.banner) {
+                                  savedList.push(res.banner);
+                                }
+                              }
+                              setSavingVendorBanner(false);
+                              if (savedList.length > 0) {
+                                setVendorBanners((prev) => [...savedList, ...prev]);
+                                setMultiCatSelection([]);
+                                setMultiCatDrafts({});
+                                toast.success(`Published ${savedList.length} category banner(s)!`);
+                              } else {
+                                toast.error("Could not publish category banners");
+                              }
+                            }}
+                            className="rounded-full bg-gold-gradient px-6 py-2.5 text-xs font-bold text-navy shadow-gold disabled:opacity-50"
+                          >
+                            {savingVendorBanner
+                              ? "Publishing..."
+                              : `Publish ${multiCatSelection.length} Category Banner(s)`}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <>
+                      <label className="block">
+                        <span className="mb-1 block font-semibold text-muted-foreground">
+                          Banner Image URL or Upload * (Recommended 1380 × 280 px)
+                        </span>
+                        <div className="flex gap-2">
+                          <input
+                            value={vendorBannerForm.image}
+                            onChange={(e) =>
+                              setVendorBannerForm({ ...vendorBannerForm, image: e.target.value })
+                            }
+                            placeholder="Paste image URL or upload file..."
+                            className="flex-1 rounded-xl border border-border bg-background px-3 py-2 text-xs outline-none focus:border-gold"
+                          />
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-border bg-background px-3 py-2 text-xs font-semibold hover:border-gold">
+                            <Upload className="h-3.5 w-3.5" />
+                            Upload
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={async (e) => {
+                                const f = e.target.files?.[0];
+                                if (!f) return;
+                                try {
+                                  const dataUrl = await readUploadedImage(f, 1380);
+                                  setVendorBannerForm((prev) => ({ ...prev, image: dataUrl }));
+                                  toast.success("Banner image ready");
+                                } catch {
+                                  toast.error("Could not process image");
+                                }
+                              }}
+                            />
+                          </label>
+                        </div>
+                      </label>
+
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <label className="block">
+                          <span className="mb-1 block font-semibold text-muted-foreground">
+                            Headline Title
+                          </span>
+                          <input
+                            value={vendorBannerForm.title}
+                            onChange={(e) =>
+                              setVendorBannerForm({ ...vendorBannerForm, title: e.target.value })
+                            }
+                            placeholder="e.g. Festive Store Offer"
+                            className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs outline-none focus:border-gold"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="mb-1 block font-semibold text-muted-foreground">
+                            Subtitle
+                          </span>
+                          <input
+                            value={vendorBannerForm.subtitle}
+                            onChange={(e) =>
+                              setVendorBannerForm({ ...vendorBannerForm, subtitle: e.target.value })
+                            }
+                            placeholder="e.g. Flat 30% Off"
+                            className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs outline-none focus:border-gold"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="mb-1 block font-semibold text-muted-foreground">
+                            Button Text
+                          </span>
+                          <input
+                            value={vendorBannerForm.ctaText}
+                            onChange={(e) =>
+                              setVendorBannerForm({ ...vendorBannerForm, ctaText: e.target.value })
+                            }
+                            className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs outline-none focus:border-gold"
+                          />
+                        </label>
+                        <label className="block">
+                          <span className="mb-1 block font-semibold text-muted-foreground">
+                            Redirect URL
+                          </span>
+                          <input
+                            value={vendorBannerForm.redirectUrl}
+                            onChange={(e) =>
+                              setVendorBannerForm({ ...vendorBannerForm, redirectUrl: e.target.value })
+                            }
+                            className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs outline-none focus:border-gold"
+                          />
+                        </label>
+                      </div>
+
+                      <button
+                        type="submit"
+                        disabled={savingVendorBanner}
+                        className="rounded-full bg-gold-gradient px-6 py-2.5 text-xs font-bold text-navy shadow-gold disabled:opacity-50"
+                      >
+                        {savingVendorBanner ? "Publishing..." : "Publish Banner"}
+                      </button>
+                    </>
+                  )}
+                </form>
+
+                <div className="space-y-3">
+                  {vendorBanners.length === 0 ? (
+                    <div className="flex h-full min-h-[180px] items-center justify-center rounded-2xl border border-dashed border-border p-6 text-center text-muted-foreground">
+                      No banners uploaded yet. Upload your first banner on the left.
+                    </div>
+                  ) : (
+                    vendorBanners.map((b) => (
+                      <div
+                        key={b.id}
+                        className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-card p-3"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <img
+                            src={resolveImg(b.image)}
+                            alt={b.title || "Banner"}
+                            className="h-14 w-28 shrink-0 rounded-xl object-cover border border-border"
+                          />
+                          <div className="min-w-0">
+                            <span className="inline-block rounded-full bg-navy/10 px-2 py-0.5 text-[10px] font-bold uppercase text-navy">
+                              {b.categoryId === "homepage" ? "Homepage" : `Category: ${b.categoryId}`}
+                            </span>
+                            <p className="mt-1 truncate font-semibold text-foreground">
+                              {b.title || "Promotional Banner"}
+                            </p>
+                            {b.subtitle && (
+                              <p className="truncate text-[11px] text-muted-foreground">
+                                {b.subtitle}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const ok = await deleteCategoryBannerFn({ data: b.id });
+                            if (ok) {
+                              setVendorBanners((prev) => prev.filter((x) => x.id !== b.id));
+                              toast.success("Banner removed");
+                            }
+                          }}
+                          className="rounded-lg border border-border p-2 text-sale hover:bg-sale/10"
+                          aria-label="Delete banner"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
           </Panel>
         </div>
       )}
@@ -3358,6 +4465,38 @@ function VendorDash() {
             </form>
           </div>
         </div>
+      )}
+
+      {rzpSim && (
+        <RazorpayTestModal
+          open={Boolean(rzpSim)}
+          amountRupees={rzpSim.amountRupees}
+          razorpayOrderId={rzpSim.rzpOrderId}
+          customerName={bankDetails?.ownerName || storeProfile.name || "Vendor"}
+          customerPhone={bankDetails?.phone || ""}
+          onClose={() => setRzpSim(null)}
+          onFailure={(msg) => {
+            setRzpSim(null);
+            toast.error(msg || "Payment failed");
+          }}
+          onSuccess={async (payload) => {
+            const cb = rzpSim.onVerified;
+            setRzpSim(null);
+            const ver = await verifyRazorpayPaymentFn({
+              data: {
+                mode: "simulator",
+                razorpayOrderId: payload.razorpayOrderId,
+                razorpayPaymentId: payload.razorpayPaymentId,
+                razorpaySignature: payload.razorpaySignature,
+              },
+            });
+            if (ver.verified) {
+              await cb(payload.razorpayPaymentId);
+            } else {
+              toast.error("Payment verification failed.");
+            }
+          }}
+        />
       )}
     </DashShell>
   );

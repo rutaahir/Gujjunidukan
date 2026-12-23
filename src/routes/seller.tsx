@@ -17,6 +17,10 @@ import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { inr } from "@/lib/data";
 import { img } from "@/lib/images";
+import {
+  calculatePlanTotalWithBanners,
+  type CategoryBannerMode,
+} from "@/lib/pricing";
 import { Reveal } from "@/components/shop/bits";
 import {
   RazorpayTestModal,
@@ -82,40 +86,70 @@ function Seller() {
   const [sent, setSent] = useState(false);
   const [plans, setPlans] = useState<SellerPlanRecord[]>([]);
   const [selectedPlanId, setSelectedPlanId] = useState<string>("");
+  const [includeHomeBanner, setIncludeHomeBanner] = useState(false);
+  const [categoryBannerMode, setCategoryBannerMode] = useState<CategoryBannerMode>("none");
   const [rzpSim, setRzpSim] = useState<{
     rzpOrderId: string;
     amountRupees: number;
   } | null>(null);
 
   useEffect(() => {
-    void fetchSellerPlansFn()
-      .then((list) => {
-        const active = list.filter((p) => p.isActive);
-        const fallback: SellerPlanRecord[] = active.length
-          ? active
-          : [
-              {
-                id: "base-plan",
-                name: "Base Plan",
-                price: 100,
-                durationDays: 30,
-                baseProductLimit: 5,
-                isFixedLimit: true,
-                allowExtraProducts: false,
-                extraTiers: [],
-                isDefault: true,
-                isActive: true,
-                description:
-                  "Default 30-day starter plan with 5 fixed product slots. Zero per-product commission.",
-              },
-            ];
-        setPlans(fallback);
-        const def =
-          fallback.find((p) => p.isDefault) ??
-          [...fallback].sort((a, b) => a.price - b.price)[0];
-        if (def) setSelectedPlanId(def.id);
-      })
-      .catch(() => {});
+    const refreshPlans = () => {
+      void fetchSellerPlansFn()
+        .then((list) => {
+          const active = list.filter((p) => p.isActive);
+          const fallback: SellerPlanRecord[] = active.length
+            ? active
+            : [
+                {
+                  id: "base-plan",
+                  name: "Base Plan",
+                  price: 100,
+                  durationDays: 30,
+                  baseProductLimit: 5,
+                  isFixedLimit: true,
+                  allowExtraProducts: false,
+                  extraTiers: [],
+                  isDefault: true,
+                  isActive: true,
+                  description:
+                    "Default 30-day starter plan with 5 fixed product slots. Zero per-product commission.",
+                  allowHomeBanner: false,
+                  homeBannerPrice: 0,
+                  allowCategoryBanner: false,
+                  categoryBannerSinglePrice: 0,
+                  categoryBannerMultiPrice: 0,
+                },
+              ];
+          setPlans(fallback);
+          setSelectedPlanId((prev) => {
+            if (prev && fallback.some((p) => p.id === prev)) return prev;
+            const def =
+              fallback.find((p) => p.isDefault) ??
+              [...fallback].sort((a, b) => a.price - b.price)[0];
+            return def?.id ?? "";
+          });
+        })
+        .catch(() => {});
+    };
+
+    refreshPlans();
+    const onFocus = () => refreshPlans();
+    const onVis = () => {
+      if (document.visibilityState === "visible") refreshPlans();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVis);
+    let ch: BroadcastChannel | null = null;
+    try {
+      ch = new BroadcastChannel("gujju-seller-plans");
+      ch.onmessage = () => refreshPlans();
+    } catch {}
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVis);
+      ch?.close();
+    };
   }, []);
 
   const [form, setForm] = useState({
@@ -211,6 +245,28 @@ function Seller() {
   const selectedPlan =
     plans.find((p) => p.id === selectedPlanId) ?? plans[0] ?? null;
 
+  const effectiveIncludeHomeBanner = Boolean(selectedPlan?.allowHomeBanner && includeHomeBanner);
+  const effectiveCategoryMode: CategoryBannerMode = selectedPlan?.allowCategoryBanner
+    ? categoryBannerMode
+    : "none";
+
+  const planPricing = selectedPlan
+    ? calculatePlanTotalWithBanners(
+        selectedPlan.price,
+        {
+          allowHomeBanner: selectedPlan.allowHomeBanner,
+          homeBannerPrice: selectedPlan.homeBannerPrice,
+          allowCategoryBanner: selectedPlan.allowCategoryBanner,
+          categoryBannerSinglePrice: selectedPlan.categoryBannerSinglePrice,
+          categoryBannerMultiPrice: selectedPlan.categoryBannerMultiPrice,
+        },
+        {
+          includeHomeBanner: effectiveIncludeHomeBanner,
+          categoryBannerMode: effectiveCategoryMode,
+        },
+      )
+    : null;
+
   const completeRegistrationAfterPayment = async (paymentRef: string) => {
     setSubmitting(true);
     try {
@@ -235,12 +291,14 @@ function Seller() {
             accountNumber: form.accountNumber.trim(),
             ifsc: form.ifsc.trim(),
             website: form.website.trim(),
-            ...(selectedPlan
+            ...(selectedPlan && planPricing
               ? {
                   selectedPlanId: selectedPlan.id,
                   selectedPlanName: selectedPlan.name,
-                  planPricePaid: selectedPlan.price,
+                  planPricePaid: planPricing.totalPayable,
                   planPaymentRef: paymentRef,
+                  includeHomeBanner: effectiveIncludeHomeBanner,
+                  categoryBannerMode: effectiveCategoryMode,
                 }
               : {}),
           },
@@ -262,7 +320,7 @@ function Seller() {
       handleNext();
       return;
     }
-    if (!selectedPlan) {
+    if (!selectedPlan || !planPricing) {
       toast.error("Please select a seller plan to continue.");
       return;
     }
@@ -272,7 +330,7 @@ function Seller() {
       const receiptId = `SELL-${Date.now().toString(36).toUpperCase()}`;
       const order = await createRazorpayOrderFn({
         data: {
-          amountInRupees: selectedPlan.price,
+          amountInRupees: planPricing.totalPayable,
           receiptId,
           customerName: form.owner.trim(),
           customerEmail: form.email.trim(),
@@ -309,7 +367,7 @@ function Seller() {
       } else {
         setRzpSim({
           rzpOrderId: order.razorpayOrderId,
-          amountRupees: selectedPlan.price,
+          amountRupees: planPricing.totalPayable,
         });
       }
     } catch {
@@ -768,7 +826,11 @@ function Seller() {
                           <button
                             key={pl.id}
                             type="button"
-                            onClick={() => setSelectedPlanId(pl.id)}
+                            onClick={() => {
+                              setSelectedPlanId(pl.id);
+                              if (!pl.allowHomeBanner) setIncludeHomeBanner(false);
+                              if (!pl.allowCategoryBanner) setCategoryBannerMode("none");
+                            }}
                             className={cn(
                               "flex flex-col justify-between rounded-2xl border p-4 text-left text-xs transition",
                               isSelected
@@ -820,6 +882,121 @@ function Seller() {
                         );
                       })}
                     </div>
+
+                    {selectedPlan &&
+                      (selectedPlan.allowHomeBanner || selectedPlan.allowCategoryBanner) && (
+                        <div className="space-y-3 rounded-2xl border border-border bg-card p-4 text-xs">
+                          <div>
+                            <p className="font-bold text-navy">
+                              Optional Banner Placement Add-ons
+                            </p>
+                            <p className="mt-0.5 text-[11px] text-muted-foreground">
+                              Feature your store banner directly on the storefront. You can upload and manage your banners from your Vendor Dashboard once approved.
+                            </p>
+                          </div>
+
+                          {selectedPlan.allowHomeBanner && (
+                            <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-border bg-background/70 px-3.5 py-2.5 transition hover:border-gold">
+                              <span className="flex items-center gap-2.5">
+                                <input
+                                  type="checkbox"
+                                  checked={includeHomeBanner}
+                                  onChange={(e) => setIncludeHomeBanner(e.target.checked)}
+                                  className="h-4 w-4 accent-gold"
+                                />
+                                <span>
+                                  <b className="block text-foreground">
+                                    Show Banner on Homepage
+                                  </b>
+                                  <span className="text-[11px] text-muted-foreground">
+                                    Display your promotional banner on the main Homepage
+                                  </span>
+                                </span>
+                              </span>
+                              <span className="font-mono text-xs font-bold text-navy">
+                                +{inr(selectedPlan.homeBannerPrice ?? 0)}
+                              </span>
+                            </label>
+                          )}
+
+                          {selectedPlan.allowCategoryBanner && (
+                            <div className="space-y-2 rounded-xl border border-border bg-background/70 px-3.5 py-2.5">
+                              <label className="flex cursor-pointer items-center justify-between gap-3">
+                                <span className="flex items-center gap-2.5">
+                                  <input
+                                    type="checkbox"
+                                    checked={categoryBannerMode !== "none"}
+                                    onChange={(e) =>
+                                      setCategoryBannerMode(e.target.checked ? "single" : "none")
+                                    }
+                                    className="h-4 w-4 accent-gold"
+                                  />
+                                  <span>
+                                    <b className="block text-foreground">
+                                      Show Banner on Category Pages
+                                    </b>
+                                    <span className="text-[11px] text-muted-foreground">
+                                      Appear inside category hero banners (Single or Multiple categories)
+                                    </span>
+                                  </span>
+                                </span>
+                              </label>
+
+                              {categoryBannerMode !== "none" && (
+                                <div className="grid gap-2 pl-6 pt-1 sm:grid-cols-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => setCategoryBannerMode("single")}
+                                    className={cn(
+                                      "flex items-center justify-between rounded-xl border px-3 py-2 text-left text-[11px] transition",
+                                      categoryBannerMode === "single"
+                                        ? "border-navy bg-navy/[0.05] font-semibold text-navy"
+                                        : "border-border bg-card text-foreground hover:border-gold",
+                                    )}
+                                  >
+                                    <span>Single Category</span>
+                                    <span className="font-mono font-bold">
+                                      +{inr(selectedPlan.categoryBannerSinglePrice ?? 0)}
+                                    </span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setCategoryBannerMode("multiple")}
+                                    className={cn(
+                                      "flex items-center justify-between rounded-xl border px-3 py-2 text-left text-[11px] transition",
+                                      categoryBannerMode === "multiple"
+                                        ? "border-navy bg-navy/[0.05] font-semibold text-navy"
+                                        : "border-border bg-card text-foreground hover:border-gold",
+                                    )}
+                                  >
+                                    <span>Multiple Categories</span>
+                                    <span className="font-mono font-bold">
+                                      +{inr(selectedPlan.categoryBannerMultiPrice ?? 0)}
+                                    </span>
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {planPricing && (
+                            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gold/40 bg-[#faf6ef] px-3.5 py-2.5 text-[11px]">
+                              <span className="text-muted-foreground">
+                                Plan ({inr(planPricing.basePrice)})
+                                {planPricing.homeBannerFee > 0
+                                  ? ` + Home Banner (${inr(planPricing.homeBannerFee)})`
+                                  : ""}
+                                {planPricing.categoryBannerFee > 0
+                                  ? ` + Category (${effectiveCategoryMode === "multiple" ? "Multi" : "Single"} ${inr(planPricing.categoryBannerFee)})`
+                                  : ""}
+                              </span>
+                              <span className="font-display text-base font-bold text-navy">
+                                Total: {inr(planPricing.totalPayable)}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      )}
                   </div>
                 )}
 
@@ -854,8 +1031,8 @@ function Seller() {
                     >
                       {submitting
                         ? "Processing..."
-                        : selectedPlan
-                          ? `Pay ${inr(selectedPlan.price)} & Complete Registration`
+                        : planPricing
+                          ? `Pay ${inr(planPricing.totalPayable)} & Complete Registration`
                           : "Select a Plan"}
                       <Check className="h-4 w-4" />
                     </button>

@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from "react";
 import { categories, products, vendors } from "@/lib/data";
 import { img, resolveCategoryImg, resolveImg } from "@/lib/images";
 import { useStore } from "@/lib/store";
+import { fetchCategoryBannersFn } from "@/lib/api";
 import { ProductCard } from "@/components/shop/ProductCard";
 import { Reveal, SectionTitle, SpotlightTilt } from "@/components/shop/bits";
 import { cn } from "@/lib/utils";
@@ -434,7 +435,31 @@ function CategoryRail() {
 function Campaigns() {
   const router = useRouter();
   const promoBanners = useStore((s) => s.promoBanners);
-  const list = promoBanners.filter((b) => b.active);
+  const [vendorHomeBanners, setVendorHomeBanners] = useState<typeof promoBanners>([]);
+
+  useEffect(() => {
+    void fetchCategoryBannersFn({ data: "homepage" })
+      .then((rows) => {
+        setVendorHomeBanners(
+          rows
+            .filter((r) => r.isActive && r.image)
+            .map((r) => ({
+              id: r.id,
+              title: r.title || "",
+              subtitle: r.subtitle || "",
+              image: r.image,
+              ctaText: r.ctaText || "Explore Now",
+              showButton: true,
+              redirectUrl: r.redirectUrl || "/shop",
+              dark: true,
+              active: true,
+            })),
+        );
+      })
+      .catch(() => {});
+  }, []);
+
+  const list = [...promoBanners.filter((b) => b.active), ...vendorHomeBanners];
 
   if (list.length === 0) return null;
 

@@ -118,6 +118,7 @@ import {
   fetchSellerPlansFn,
   saveSellerPlanFn,
   deleteSellerPlanFn,
+  fetchAllVendorSubscriptionsFn,
   fetchWhatsappInquiryLogsFn,
   fetchCategoryBannersFn,
   saveCategoryBannerFn,
@@ -137,6 +138,7 @@ import type {
   AdminOrderItemDetail,
   CourierServiceRecord,
   SellerPlanRecord,
+  AdminVendorSubscriptionRecord,
   WhatsappInquiryLogRecord,
   CategoryBannerRecord,
 } from "@/lib/marketplace.server";
@@ -147,6 +149,7 @@ const items = [
   ["customers", Users, "Customers"],
   ["vendors", Store, "Vendors"],
   ["plans", Crown, "Seller Plans"],
+  ["subscriptions", CreditCard, "Subscriptions"],
   ["whatsapp-logs", MessageCircle, "WhatsApp Logs"],
   ["products", Package, "Catalog & Categories"],
   ["orders", ShoppingCart, "Orders"],
@@ -337,6 +340,10 @@ function Admin() {
   const [prodCatFilter, setProdCatFilter] = useState("all");
   const [prodVendorFilter, setProdVendorFilter] = useState("all");
   const [sellerPlans, setSellerPlans] = useState<SellerPlanRecord[]>([]);
+  const [vendorSubs, setVendorSubs] = useState<AdminVendorSubscriptionRecord[]>([]);
+  const [subSearch, setSubSearch] = useState("");
+  const [subFilter, setSubFilter] = useState<"all" | "active" | "expired" | "late">("all");
+  const [selectedSubVendorId, setSelectedSubVendorId] = useState<string | null>(null);
   const [editingPlanId, setEditingPlanId] = useState<string | null>(null);
   const [savingPlan, setSavingPlan] = useState(false);
   const [planForm, setPlanForm] = useState<{
@@ -350,6 +357,11 @@ function Admin() {
     isDefault: boolean;
     isActive: boolean;
     description: string;
+    allowHomeBanner: boolean;
+    homeBannerPrice: string;
+    allowCategoryBanner: boolean;
+    categoryBannerSinglePrice: string;
+    categoryBannerMultiPrice: string;
   }>({
     name: "",
     price: "100",
@@ -364,6 +376,11 @@ function Admin() {
     isDefault: false,
     isActive: true,
     description: "",
+    allowHomeBanner: false,
+    homeBannerPrice: "150",
+    allowCategoryBanner: false,
+    categoryBannerSinglePrice: "100",
+    categoryBannerMultiPrice: "250",
   });
   const [waLogs, setWaLogs] = useState<WhatsappInquiryLogRecord[]>([]);
   const [waSearch, setWaSearch] = useState("");
@@ -501,6 +518,10 @@ function Admin() {
     } else if (tab === "plans") {
       void fetchSellerPlansFn()
         .then((list) => setSellerPlans(list))
+        .catch(() => {});
+    } else if (tab === "subscriptions") {
+      void fetchAllVendorSubscriptionsFn()
+        .then((list) => setVendorSubs(list))
         .catch(() => {});
     } else if (tab === "whatsapp-logs") {
       void fetchWhatsappInquiryLogsFn()
@@ -5140,6 +5161,11 @@ function Admin() {
                       isDefault: planForm.isDefault,
                       isActive: planForm.isActive,
                       description: planForm.description.trim(),
+                      allowHomeBanner: planForm.allowHomeBanner,
+                      homeBannerPrice: Math.max(0, Number(planForm.homeBannerPrice) || 0),
+                      allowCategoryBanner: planForm.allowCategoryBanner,
+                      categoryBannerSinglePrice: Math.max(0, Number(planForm.categoryBannerSinglePrice) || 0),
+                      categoryBannerMultiPrice: Math.max(0, Number(planForm.categoryBannerMultiPrice) || 0),
                     },
                   });
                   setSavingPlan(false);
@@ -5161,8 +5187,18 @@ function Admin() {
                       isDefault: false,
                       isActive: true,
                       description: "",
+                      allowHomeBanner: false,
+                      homeBannerPrice: "150",
+                      allowCategoryBanner: false,
+                      categoryBannerSinglePrice: "100",
+                      categoryBannerMultiPrice: "250",
                     });
                     toast.success(`Saved plan: ${res.plan.name}`);
+                    try {
+                      const ch = new BroadcastChannel("gujju-seller-plans");
+                      ch.postMessage({ type: "plans-updated", at: Date.now() });
+                      ch.close();
+                    } catch {}
                   } else {
                     toast.error("Could not save seller plan");
                   }
@@ -5432,6 +5468,96 @@ function Admin() {
                   </div>
                 )}
 
+                {/* 3. Banner Placement Add-on Pricing */}
+                <div className="space-y-3 rounded-2xl border border-border bg-card p-3.5">
+                  <div>
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      3. Banner Placement Add-on Pricing
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      Optional banner checkboxes shown to vendors when buying or upgrading this plan.
+                    </p>
+                  </div>
+
+                  <div className="rounded-xl border border-border/70 bg-background/60 p-3">
+                    <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-foreground">
+                      <input
+                        type="checkbox"
+                        checked={planForm.allowHomeBanner}
+                        onChange={(e) =>
+                          setPlanForm({ ...planForm, allowHomeBanner: e.target.checked })
+                        }
+                        className="h-4 w-4 accent-gold"
+                      />
+                      Allow &ldquo;Show Banner on Homepage&rdquo; Add-on
+                    </label>
+                    {planForm.allowHomeBanner && (
+                      <div className="mt-2.5 flex items-center gap-2">
+                        <span className="text-[11px] text-muted-foreground">
+                          Homepage Banner Extra Charge (₹):
+                        </span>
+                        <input
+                          type="number"
+                          min={0}
+                          value={planForm.homeBannerPrice}
+                          onChange={(e) =>
+                            setPlanForm({ ...planForm, homeBannerPrice: e.target.value })
+                          }
+                          className="w-28 rounded-lg border border-border bg-card px-2.5 py-1.5 font-mono text-xs"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="rounded-xl border border-border/70 bg-background/60 p-3">
+                    <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-foreground">
+                      <input
+                        type="checkbox"
+                        checked={planForm.allowCategoryBanner}
+                        onChange={(e) =>
+                          setPlanForm({ ...planForm, allowCategoryBanner: e.target.checked })
+                        }
+                        className="h-4 w-4 accent-gold"
+                      />
+                      Allow &ldquo;Show Banner on Category Pages&rdquo; Add-on
+                    </label>
+                    {planForm.allowCategoryBanner && (
+                      <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
+                        <label className="block text-[11px]">
+                          <span className="text-muted-foreground">Single Category Charge (₹)</span>
+                          <input
+                            type="number"
+                            min={0}
+                            value={planForm.categoryBannerSinglePrice}
+                            onChange={(e) =>
+                              setPlanForm({
+                                ...planForm,
+                                categoryBannerSinglePrice: e.target.value,
+                              })
+                            }
+                            className="mt-1 w-full rounded-lg border border-border bg-card px-2.5 py-1.5 font-mono text-xs"
+                          />
+                        </label>
+                        <label className="block text-[11px]">
+                          <span className="text-muted-foreground">Multiple Categories Charge (₹)</span>
+                          <input
+                            type="number"
+                            min={0}
+                            value={planForm.categoryBannerMultiPrice}
+                            onChange={(e) =>
+                              setPlanForm({
+                                ...planForm,
+                                categoryBannerMultiPrice: e.target.value,
+                              })
+                            }
+                            className="mt-1 w-full rounded-lg border border-border bg-card px-2.5 py-1.5 font-mono text-xs"
+                          />
+                        </label>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
                 {/* Live Plan Preview */}
                 <div className="rounded-2xl border border-border bg-pearl-gradient/60 p-3.5 text-[11px]">
                   <span className="font-bold uppercase tracking-wider text-muted-foreground">
@@ -5450,6 +5576,16 @@ function Admin() {
                           .map((t) => `${t.minQty}–${t.maxQty ?? "+"} @ ₹${t.pricePerProduct}/prod`)
                           .join(" · ")}`
                       : "Extra product add-ons: Disabled"}
+                  </p>
+                  <p className="mt-0.5 text-muted-foreground">
+                    Banners:{" "}
+                    {planForm.allowHomeBanner
+                      ? `Home (+${inr(Number(planForm.homeBannerPrice) || 0)})`
+                      : "Home (Off)"}{" "}
+                    ·{" "}
+                    {planForm.allowCategoryBanner
+                      ? `Category (Single +${inr(Number(planForm.categoryBannerSinglePrice) || 0)} / Multi +${inr(Number(planForm.categoryBannerMultiPrice) || 0)})`
+                      : "Category (Off)"}
                   </p>
                 </div>
 
@@ -5480,6 +5616,11 @@ function Admin() {
                           isDefault: false,
                           isActive: true,
                           description: "",
+                          allowHomeBanner: false,
+                          homeBannerPrice: "150",
+                          allowCategoryBanner: false,
+                          categoryBannerSinglePrice: "100",
+                          categoryBannerMultiPrice: "250",
                         });
                       }}
                       className="rounded-full border border-border px-4 py-2.5 text-xs font-semibold"
@@ -5538,6 +5679,11 @@ function Admin() {
                               isDefault: pl.isDefault,
                               isActive: pl.isActive,
                               description: pl.description,
+                              allowHomeBanner: Boolean(pl.allowHomeBanner),
+                              homeBannerPrice: String(pl.homeBannerPrice ?? 0),
+                              allowCategoryBanner: Boolean(pl.allowCategoryBanner),
+                              categoryBannerSinglePrice: String(pl.categoryBannerSinglePrice ?? 0),
+                              categoryBannerMultiPrice: String(pl.categoryBannerMultiPrice ?? 0),
                             });
                           }}
                           className="rounded-lg border border-border p-1.5 hover:border-gold"
@@ -5552,6 +5698,11 @@ function Admin() {
                             if (ok) {
                               setSellerPlans((prev) => prev.filter((x) => x.id !== pl.id));
                               toast.success(`Deleted ${pl.name}`);
+                              try {
+                                const ch = new BroadcastChannel("gujju-seller-plans");
+                                ch.postMessage({ type: "plans-updated", at: Date.now() });
+                                ch.close();
+                              } catch {}
                             }
                           }}
                           className="rounded-lg border border-border p-1.5 text-sale hover:bg-sale/10"
@@ -5581,6 +5732,26 @@ function Admin() {
                           ? "Extra product add-ons enabled"
                           : "No extra product add-ons (must upgrade)"}
                       </p>
+                      <p className="flex items-center gap-1.5 text-foreground">
+                        {pl.allowHomeBanner ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                        ) : (
+                          <XCircle className="h-3.5 w-3.5 text-muted-foreground" />
+                        )}
+                        {pl.allowHomeBanner
+                          ? `Homepage Banner Add-on (+${inr(pl.homeBannerPrice ?? 0)})`
+                          : "Homepage Banner Add-on disabled"}
+                      </p>
+                      <p className="flex items-center gap-1.5 text-foreground">
+                        {pl.allowCategoryBanner ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
+                        ) : (
+                          <XCircle className="h-3.5 w-3.5 text-muted-foreground" />
+                        )}
+                        {pl.allowCategoryBanner
+                          ? `Category Banner Add-on (Single +${inr(pl.categoryBannerSinglePrice ?? 0)} / Multi +${inr(pl.categoryBannerMultiPrice ?? 0)})`
+                          : "Category Banner Add-on disabled"}
+                      </p>
                     </div>
                     {pl.allowExtraProducts && pl.extraTiers.length > 0 && (
                       <div className="mt-2.5 flex flex-wrap gap-1.5">
@@ -5599,6 +5770,458 @@ function Admin() {
               </div>
             </Panel>
           </div>
+        </div>
+      )}
+
+      {tab === "subscriptions" && (
+        <div className="space-y-6">
+          {(() => {
+            const byVendor = new Map<string, AdminVendorSubscriptionRecord[]>();
+            for (const row of vendorSubs) {
+              const list = byVendor.get(row.vendorId) ?? [];
+              list.push(row);
+              byVendor.set(row.vendorId, list);
+            }
+            const vendorGroups = Array.from(byVendor.entries()).map(([vId, history]) => {
+              const current = history[0]!;
+              const totalPaidAll = history.reduce((acc, r) => acc + r.pricePaid, 0);
+              const hasLateRenewal = history.some((r) => r.lateDays > 0);
+              const totalLateCount = history.filter((r) => r.lateDays > 0).length;
+              return {
+                vendorId: vId,
+                vendorName: current.vendorName,
+                current,
+                history,
+                totalPaidAll,
+                hasLateRenewal,
+                totalLateCount,
+              };
+            });
+
+            const activeCount = vendorGroups.filter((g) => !g.current.isExpired).length;
+            const expiredCount = vendorGroups.filter((g) => g.current.isExpired).length;
+            const lateVendorCount = vendorGroups.filter((g) => g.hasLateRenewal).length;
+
+            const filteredVendors = vendorGroups.filter((g) => {
+              if (subFilter === "active" && g.current.isExpired) return false;
+              if (subFilter === "expired" && !g.current.isExpired) return false;
+              if (subFilter === "late" && !g.hasLateRenewal) return false;
+              const q = subSearch.trim().toLowerCase();
+              if (!q) return true;
+              return (
+                g.vendorName.toLowerCase().includes(q) ||
+                g.vendorId.toLowerCase().includes(q) ||
+                g.current.planName.toLowerCase().includes(q) ||
+                g.history.some((h) => h.paymentRef.toLowerCase().includes(q))
+              );
+            });
+
+            const selectedGroup = selectedSubVendorId
+              ? vendorGroups.find((g) => g.vendorId === selectedSubVendorId) ?? null
+              : null;
+
+            return (
+              <>
+                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                  <Stat
+                    label="Subscribed Vendors"
+                    value={String(vendorGroups.length)}
+                    delta={`${vendorSubs.length} total transactions`}
+                    icon={Store}
+                  />
+                  <Stat
+                    label="Active Plans"
+                    value={String(activeCount)}
+                    delta="Live on storefront"
+                    icon={CheckCircle2}
+                  />
+                  <Stat
+                    label="Expired Plans"
+                    value={String(expiredCount)}
+                    delta="Products & banners locked"
+                    icon={XCircle}
+                  />
+                  <Stat
+                    label="Vendors With Late Renewals"
+                    value={String(lateVendorCount)}
+                    delta="Fixed billing cycle applied"
+                    icon={Clock}
+                  />
+                </div>
+
+                <Panel
+                  title={`Vendor-wise Subscriptions (${filteredVendors.length})`}
+                  action={
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void fetchAllVendorSubscriptionsFn()
+                          .then((list) => {
+                            setVendorSubs(list);
+                            toast.success("Refreshed vendor subscriptions");
+                          })
+                          .catch(() => {})
+                      }
+                      className="rounded-full border border-border px-3 py-1 text-[11px] font-semibold hover:border-gold"
+                    >
+                      Refresh
+                    </button>
+                  }
+                >
+                  <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                    <div className="relative min-w-[220px] flex-1 max-w-sm">
+                      <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                      <input
+                        value={subSearch}
+                        onChange={(e) => setSubSearch(e.target.value)}
+                        placeholder="Search vendor name, ID, plan, or payment ref..."
+                        className="w-full rounded-xl border border-border bg-background py-2 pl-9 pr-3 text-xs"
+                      />
+                    </div>
+                    <div className="flex flex-wrap gap-1.5 text-xs">
+                      {(
+                        [
+                          ["all", "All Vendors"],
+                          ["active", "Active"],
+                          ["expired", "Expired"],
+                          ["late", "Late Renewals"],
+                        ] as const
+                      ).map(([k, label]) => (
+                        <button
+                          key={k}
+                          type="button"
+                          onClick={() => setSubFilter(k)}
+                          className={cn(
+                            "rounded-full border px-3 py-1.5 font-semibold transition",
+                            subFilter === k
+                              ? "border-navy bg-navy text-pearl"
+                              : "border-border bg-background text-foreground hover:border-gold",
+                          )}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {filteredVendors.length === 0 ? (
+                    <div className="rounded-2xl border border-dashed border-border p-8 text-center text-xs text-muted-foreground">
+                      No vendor subscriptions match this filter.
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className={tableCls}>
+                        <thead>
+                          <tr>
+                            <th>Vendor</th>
+                            <th>Current Plan &amp; Quota</th>
+                            <th>Buy &amp; End Date</th>
+                            <th>Validity</th>
+                            <th>Current Add-ons &amp; Banners</th>
+                            <th>Total Spent</th>
+                            <th>History</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {filteredVendors.map((g) => {
+                            const s = g.current;
+                            return (
+                              <tr
+                                key={g.vendorId}
+                                onClick={() => setSelectedSubVendorId(g.vendorId)}
+                                className="cursor-pointer transition hover:bg-muted/40"
+                              >
+                                <td>
+                                  <p className="font-semibold text-foreground">{g.vendorName}</p>
+                                  <p className="font-mono text-[10px] text-muted-foreground">
+                                    {g.vendorId}
+                                  </p>
+                                </td>
+                                <td>
+                                  <p className="font-semibold text-navy">{s.planName}</p>
+                                  <p className="text-[11px] text-muted-foreground">
+                                    {s.baseLimit} base + {s.extraSlots} extra (
+                                    {s.isFixedLimit ? "Fixed" : "Replaceable"})
+                                  </p>
+                                </td>
+                                <td className="text-[11px]">
+                                  <p>
+                                    <span className="text-muted-foreground">Last Buy:</span>{" "}
+                                    <b>{s.purchasedAt || s.startsAt}</b>
+                                  </p>
+                                  <p>
+                                    <span className="text-muted-foreground">Ends:</span>{" "}
+                                    <b>{s.expiresAt}</b>
+                                  </p>
+                                </td>
+                                <td className="text-[11px]">
+                                  {s.isExpired ? (
+                                    <span className="inline-block rounded-full bg-sale/15 px-2.5 py-0.5 font-bold text-sale">
+                                      Expired ({s.overdueDays}d overdue)
+                                    </span>
+                                  ) : (
+                                    <span className="inline-block rounded-full bg-emerald-500/15 px-2.5 py-0.5 font-bold text-emerald-700">
+                                      {s.daysLeft} days left
+                                    </span>
+                                  )}
+                                  {g.hasLateRenewal && (
+                                    <p className="mt-1 text-[10px] font-semibold text-amber-800">
+                                      {g.totalLateCount} late renewal(s)
+                                    </p>
+                                  )}
+                                </td>
+                                <td className="text-[11px]">
+                                  <div className="flex flex-wrap gap-1">
+                                    {s.extraSlots > 0 && (
+                                      <span className="rounded-full border border-gold/40 bg-[#faf6ef] px-2 py-0.5 text-[10px] font-semibold text-navy">
+                                        +{s.extraSlots} Slots ({inr(s.extraPaid)})
+                                      </span>
+                                    )}
+                                    {s.hasHomeBanner && (
+                                      <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                                        Homepage Banner
+                                      </span>
+                                    )}
+                                    {s.categoryBannerMode !== "none" && (
+                                      <span className="rounded-full bg-navy/10 px-2 py-0.5 text-[10px] font-semibold text-navy">
+                                        Category ({s.categoryBannerMode === "multiple" ? "Multiple" : "Single"})
+                                      </span>
+                                    )}
+                                    {s.extraSlots === 0 &&
+                                      !s.hasHomeBanner &&
+                                      s.categoryBannerMode === "none" && (
+                                        <span className="text-muted-foreground">None</span>
+                                      )}
+                                  </div>
+                                  {(s.bannerPaid > 0 || s.uploadedBannersCount > 0) && (
+                                    <p className="mt-1 text-[10px] text-muted-foreground">
+                                      Banner Paid: {inr(s.bannerPaid)} · Uploaded:{" "}
+                                      {s.uploadedBannersCount}
+                                    </p>
+                                  )}
+                                </td>
+                                <td className="text-[11px]">
+                                  <p className="font-bold text-foreground">{inr(g.totalPaidAll)}</p>
+                                  <p className="text-[10px] text-muted-foreground">
+                                    {g.history.length} cycle(s)
+                                  </p>
+                                </td>
+                                <td>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setSelectedSubVendorId(g.vendorId);
+                                    }}
+                                    className="rounded-full border border-border bg-background px-3 py-1.5 text-[11px] font-semibold text-navy transition hover:border-gold hover:bg-gold/10"
+                                  >
+                                    View History ({g.history.length})
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </Panel>
+
+                {selectedGroup && (
+                  <div
+                    className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+                    onClick={() => setSelectedSubVendorId(null)}
+                  >
+                    <div
+                      className="max-h-[90vh] w-full max-w-5xl overflow-y-auto rounded-3xl border border-border bg-card p-6 shadow-2xl"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border pb-4">
+                        <div>
+                          <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                            Vendor Subscription Ledger
+                          </span>
+                          <h3 className="font-display text-2xl text-foreground">
+                            {selectedGroup.vendorName}
+                          </h3>
+                          <p className="font-mono text-xs text-muted-foreground">
+                            ID: {selectedGroup.vendorId} · {selectedGroup.history.length}{" "}
+                            subscription cycle(s) · Total Paid:{" "}
+                            <b className="text-navy">{inr(selectedGroup.totalPaidAll)}</b>
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedSubVendorId(null)}
+                          className="rounded-full border border-border px-4 py-1.5 text-xs font-semibold hover:border-gold"
+                        >
+                          Close
+                        </button>
+                      </div>
+
+                      <div className="mt-4 grid gap-3 sm:grid-cols-4 text-xs">
+                        <div className="rounded-2xl border border-border bg-background/60 p-3">
+                          <span className="text-muted-foreground">Current Plan</span>
+                          <p className="mt-1 font-bold text-navy">
+                            {selectedGroup.current.planName}
+                          </p>
+                          <p className="text-[11px] text-muted-foreground">
+                            {selectedGroup.current.baseLimit} base +{" "}
+                            {selectedGroup.current.extraSlots} extra slots
+                          </p>
+                        </div>
+                        <div className="rounded-2xl border border-border bg-background/60 p-3">
+                          <span className="text-muted-foreground">Current Status</span>
+                          <p
+                            className={cn(
+                              "mt-1 font-bold",
+                              selectedGroup.current.isExpired ? "text-sale" : "text-emerald-700",
+                            )}
+                          >
+                            {selectedGroup.current.isExpired
+                              ? `Expired (${selectedGroup.current.overdueDays}d overdue)`
+                              : `Active (${selectedGroup.current.daysLeft}d left)`}
+                          </p>
+                          <p className="text-[11px] text-muted-foreground">
+                            Ends: {selectedGroup.current.expiresAt}
+                          </p>
+                        </div>
+                        <div className="rounded-2xl border border-border bg-background/60 p-3">
+                          <span className="text-muted-foreground">Banner Add-ons</span>
+                          <p className="mt-1 font-bold text-foreground">
+                            {selectedGroup.current.hasHomeBanner ||
+                            selectedGroup.current.categoryBannerMode !== "none"
+                              ? [
+                                  selectedGroup.current.hasHomeBanner ? "Homepage" : null,
+                                  selectedGroup.current.categoryBannerMode !== "none"
+                                    ? `Category (${selectedGroup.current.categoryBannerMode})`
+                                    : null,
+                                ]
+                                  .filter(Boolean)
+                                  .join(" + ")
+                              : "None"}
+                          </p>
+                          <p className="text-[11px] text-muted-foreground">
+                            Uploaded: {selectedGroup.current.uploadedBannersCount} banner(s)
+                          </p>
+                        </div>
+                        <div className="rounded-2xl border border-border bg-background/60 p-3">
+                          <span className="text-muted-foreground">Late Renewals</span>
+                          <p className="mt-1 font-bold text-foreground">
+                            {selectedGroup.totalLateCount} cycle(s)
+                          </p>
+                          <p className="text-[11px] text-muted-foreground">
+                            Fixed cycle billing
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="mt-5 overflow-x-auto">
+                        <table className={tableCls}>
+                          <thead>
+                            <tr>
+                              <th>Plan &amp; Quota</th>
+                              <th>Bought Date</th>
+                              <th>Cycle Start → End</th>
+                              <th>Validity &amp; Late Days</th>
+                              <th>Add-ons &amp; Banners</th>
+                              <th>Paid &amp; Ref</th>
+                              <th>Status</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {selectedGroup.history.map((s) => (
+                              <tr key={s.id}>
+                                <td>
+                                  <p className="font-semibold text-navy">{s.planName}</p>
+                                  <p className="text-[11px] text-muted-foreground">
+                                    {s.baseLimit} base + {s.extraSlots} extra (
+                                    {s.isFixedLimit ? "Fixed" : "Replaceable"})
+                                  </p>
+                                </td>
+                                <td className="text-[11px] font-medium">
+                                  {s.purchasedAt || s.startsAt}
+                                </td>
+                                <td className="text-[11px]">
+                                  <p>{s.startsAt}</p>
+                                  <p className="font-semibold">→ {s.expiresAt}</p>
+                                </td>
+                                <td className="text-[11px]">
+                                  {s.isExpired ? (
+                                    <span className="inline-block rounded-full bg-sale/15 px-2 py-0.5 font-bold text-sale">
+                                      Expired ({s.overdueDays}d overdue)
+                                    </span>
+                                  ) : (
+                                    <span className="inline-block rounded-full bg-emerald-500/15 px-2 py-0.5 font-bold text-emerald-700">
+                                      {s.daysLeft}d left
+                                    </span>
+                                  )}
+                                  {s.lateDays > 0 && (
+                                    <p className="mt-1 inline-block rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-900">
+                                      {s.lateDays}d late · Got {s.grantedDays}d
+                                    </p>
+                                  )}
+                                </td>
+                                <td className="text-[11px]">
+                                  <div className="flex flex-wrap gap-1">
+                                    {s.extraSlots > 0 && (
+                                      <span className="rounded-full border border-gold/40 bg-[#faf6ef] px-2 py-0.5 text-[10px] font-semibold text-navy">
+                                        +{s.extraSlots} Slots ({inr(s.extraPaid)})
+                                      </span>
+                                    )}
+                                    {s.hasHomeBanner && (
+                                      <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">
+                                        Homepage Banner
+                                      </span>
+                                    )}
+                                    {s.categoryBannerMode !== "none" && (
+                                      <span className="rounded-full bg-navy/10 px-2 py-0.5 text-[10px] font-semibold text-navy">
+                                        Category ({s.categoryBannerMode})
+                                      </span>
+                                    )}
+                                    {s.extraSlots === 0 &&
+                                      !s.hasHomeBanner &&
+                                      s.categoryBannerMode === "none" && (
+                                        <span className="text-muted-foreground">No add-ons</span>
+                                      )}
+                                  </div>
+                                  {s.bannerPaid > 0 && (
+                                    <p className="mt-0.5 text-[10px] text-muted-foreground">
+                                      Banner Paid: {inr(s.bannerPaid)}
+                                    </p>
+                                  )}
+                                </td>
+                                <td className="text-[11px]">
+                                  <p className="font-bold">{inr(s.pricePaid)}</p>
+                                  {s.paymentRef && (
+                                    <p className="font-mono text-[10px] text-muted-foreground">
+                                      {s.paymentRef}
+                                    </p>
+                                  )}
+                                </td>
+                                <td>
+                                  <span
+                                    className={cn(
+                                      "rounded-full px-2.5 py-0.5 text-[10px] font-bold",
+                                      s.isExpired
+                                        ? "bg-sale/15 text-sale"
+                                        : "bg-emerald-500/15 text-emerald-700",
+                                    )}
+                                  >
+                                    {s.isExpired ? "Expired" : "Active"}
+                                  </span>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </>
+            );
+          })()}
         </div>
       )}
 
@@ -6056,52 +6679,57 @@ function Admin() {
                     return;
                   }
                   setSavingCatBanner(true);
-                  const res = await saveCategoryBannerFn({
-                    data: {
-                      ...(editingCatBannerId ? { id: editingCatBannerId } : {}),
-                      categoryId: catBannerForm.categoryId,
-                      title: catBannerForm.title.trim(),
-                      subtitle: catBannerForm.subtitle.trim(),
-                      image: catBannerForm.image.trim(),
-                      ctaText: catBannerForm.ctaText.trim(),
-                      redirectUrl: catBannerForm.redirectUrl.trim(),
-                      displayOrder: Number(catBannerForm.displayOrder) || 0,
-                      isActive: catBannerForm.isActive,
-                    },
-                  });
-                  setSavingCatBanner(false);
-                  if (res.success) {
-                    const fresh = await fetchCategoryBannersFn().catch(() => []);
-                    setCatBanners(fresh);
-                    toast.success(
-                      editingCatBannerId
-                        ? "Category banner updated!"
-                        : "Category banner added! Multiple banners auto-rotate on the category page.",
-                    );
-                    setEditingCatBannerId(null);
-                    setCatBannerForm({
-                      categoryId: catBannerForm.categoryId,
-                      title: "",
-                      subtitle: "",
-                      image: "",
-                      ctaText: "Explore Now",
-                      redirectUrl: "/deals",
-                      displayOrder: "0",
-                      isActive: true,
+                  try {
+                    const res = await saveCategoryBannerFn({
+                      data: {
+                        ...(editingCatBannerId ? { id: editingCatBannerId } : {}),
+                        categoryId: catBannerForm.categoryId,
+                        title: catBannerForm.title.trim(),
+                        subtitle: catBannerForm.subtitle.trim(),
+                        image: catBannerForm.image.trim(),
+                        ctaText: catBannerForm.ctaText.trim(),
+                        redirectUrl: catBannerForm.redirectUrl.trim(),
+                        displayOrder: Number(catBannerForm.displayOrder) || 0,
+                        isActive: catBannerForm.isActive,
+                      },
                     });
-                  } else {
-                    toast.error("Could not save category banner");
+                    if (res.success) {
+                      const fresh = await fetchCategoryBannersFn().catch(() => []);
+                      setCatBanners(fresh);
+                      toast.success(
+                        editingCatBannerId
+                          ? "Category banner updated!"
+                          : "Category banner added! Multiple banners auto-rotate on the category page.",
+                      );
+                      setEditingCatBannerId(null);
+                      setCatBannerForm({
+                        categoryId: catBannerForm.categoryId,
+                        title: "",
+                        subtitle: "",
+                        image: "",
+                        ctaText: "Explore Now",
+                        redirectUrl: "/deals",
+                        displayOrder: "0",
+                        isActive: true,
+                      });
+                    } else {
+                      toast.error(res.error || "Could not save category banner");
+                    }
+                  } catch (err) {
+                    toast.error((err as Error).message || "Could not save category banner");
+                  } finally {
+                    setSavingCatBanner(false);
                   }
                 }}
                 className="space-y-4 text-xs"
               >
                 <div className="rounded-2xl border border-gold/40 bg-[#faf6ef] p-3 text-[11px]">
-                  <b className="text-navy">Recommended Banner Size:</b>{" "}
+                  <b className="text-navy">Recommended Spotlight Banner Size:</b>{" "}
                   <span className="font-mono font-semibold text-foreground">
-                    1380 × 280 px (Wide 5:1 Landscape)
+                    800 × 360 px (1/3-Width Card on Category Hero)
                   </span>
                   <p className="mt-0.5 text-muted-foreground">
-                    When a category has 1+ custom banners, they automatically rotate alongside the category hero every 5 seconds with arrow &amp; dot controls.
+                    Displays as a sleek 1/3-width spotlight banner on the lower-right of the category hero. Adding 2+ banners for a category enables automatic rotation with arrow &amp; dot controls.
                   </p>
                 </div>
 
@@ -6164,7 +6792,7 @@ function Admin() {
                         const f = e.target.files?.[0];
                         if (!f) return;
                         try {
-                          const dataUrl = await readUploadedImage(f, 1600);
+                          const dataUrl = await readUploadedImage(f, 1380);
                           setCatBannerForm((prev) => ({ ...prev, image: dataUrl }));
                           toast.success("Banner image uploaded");
                         } catch {

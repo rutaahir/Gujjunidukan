@@ -54,13 +54,13 @@ export type ExtraProductTier = {
 };
 
 /**
- * Calculates the tiered cost for adding `extraCount` product slots on top of `currentSlotCount`.
- * Each added slot (currentSlotCount + 1 .. currentSlotCount + extraCount) is priced by the matching tier.
+ * Calculates the volume-based flat tier cost for adding `extraCount` product slots.
+ * The matching tier for `extraCount` sets the per-product rate applied to all `extraCount` slots.
  */
 export function calculateExtraProductSlotsPrice(
   extraCount: number,
   tiers: ExtraProductTier[],
-  currentSlotCount = 5,
+  _currentSlotCount = 5,
 ): {
   totalCost: number;
   breakdown: { rangeLabel: string; count: number; unitPrice: number; subtotal: number }[];
@@ -71,27 +71,142 @@ export function calculateExtraProductSlotsPrice(
   }
 
   const sorted = [...tiers].sort((a, b) => a.minQty - b.minQty);
-  const bucketMap = new Map<string, { rangeLabel: string; count: number; unitPrice: number; subtotal: number }>();
-  let totalCost = 0;
+  const matched =
+    count < sorted[0]!.minQty
+      ? sorted[0]!
+      : (sorted.find((t) => count >= t.minQty && (t.maxQty === null || count <= t.maxQty)) ??
+        sorted[sorted.length - 1]!);
 
-  for (let i = 1; i <= count; i++) {
-    const slotNum = currentSlotCount + i;
-    const matched =
-      sorted.find((t) => slotNum >= t.minQty && (t.maxQty === null || slotNum <= t.maxQty)) ??
-      sorted[sorted.length - 1]!;
-    const key = `${matched.minQty}-${matched.maxQty ?? "plus"}`;
-    const rangeLabel = matched.maxQty === null ? `${matched.minQty}+` : `${matched.minQty}–${matched.maxQty}`;
-    const existing = bucketMap.get(key) ?? {
-      rangeLabel,
-      count: 0,
-      unitPrice: matched.pricePerProduct,
-      subtotal: 0,
-    };
-    existing.count += 1;
-    existing.subtotal += matched.pricePerProduct;
-    bucketMap.set(key, existing);
-    totalCost += matched.pricePerProduct;
+  const rangeLabel =
+    matched.maxQty === null ? `${matched.minQty}+` : `${matched.minQty}–${matched.maxQty}`;
+  const totalCost = count * matched.pricePerProduct;
+
+  return {
+    totalCost,
+    breakdown: [
+      {
+        rangeLabel,
+        count,
+        unitPrice: matched.pricePerProduct,
+        subtotal: totalCost,
+      },
+    ],
+  };
+}
+
+export type CategoryBannerMode = "none" | "single" | "multiple";
+
+export type PlanBannerPricingConfig = {
+  allowHomeBanner: boolean;
+  homeBannerPrice: number;
+  allowCategoryBanner: boolean;
+  categoryBannerSinglePrice: number;
+  categoryBannerMultiPrice: number;
+};
+
+export type BannerAddonSelection = {
+  includeHomeBanner: boolean;
+  categoryBannerMode: CategoryBannerMode;
+};
+
+/**
+ * Calculates total plan checkout payable including optional Homepage and Category Page banner add-ons.
+ */
+export function calculatePlanTotalWithBanners(
+  basePlanPrice: number,
+  config: PlanBannerPricingConfig,
+  selection: BannerAddonSelection,
+): {
+  basePrice: number;
+  homeBannerFee: number;
+  categoryBannerFee: number;
+  bannerTotalFee: number;
+  totalPayable: number;
+} {
+  const basePrice = Math.max(0, Number(basePlanPrice) || 0);
+  const homeBannerFee =
+    config.allowHomeBanner && selection.includeHomeBanner
+      ? Math.max(0, Number(config.homeBannerPrice) || 0)
+      : 0;
+
+  let categoryBannerFee = 0;
+  if (config.allowCategoryBanner) {
+    if (selection.categoryBannerMode === "single") {
+      categoryBannerFee = Math.max(0, Number(config.categoryBannerSinglePrice) || 0);
+    } else if (selection.categoryBannerMode === "multiple") {
+      categoryBannerFee = Math.max(0, Number(config.categoryBannerMultiPrice) || 0);
+    }
   }
 
-  return { totalCost, breakdown: Array.from(bucketMap.values()) };
+  const bannerTotalFee = homeBannerFee + categoryBannerFee;
+  return {
+    basePrice,
+    homeBannerFee,
+    categoryBannerFee,
+    bannerTotalFee,
+    totalPayable: basePrice + bannerTotalFee,
+  };
+}
+
+/**
+ * Computes fixed-billing-cycle renewal days (late days after expiry are deducted from the new cycle).
+ */
+export function calculateRenewalPreview(
+  currentExpiresAt: string | null | undefined,
+  durationDays: number,
+  nowMs = Date.now(),
+): {
+  isCurrentlyExpired: boolean;
+  lateDays: number;
+  daysGained: number;
+  newTotalDaysLeft: number;
+  newExpiresAtMs: number;
+} {
+  const safeDuration = Math.max(1, Math.floor(Number(durationDays) || 30));
+  const dayMs = 24 * 60 * 60 * 1000;
+  const cycleMs = safeDuration * dayMs;
+
+  if (!currentExpiresAt) {
+    return {
+      isCurrentlyExpired: false,
+      lateDays: 0,
+      daysGained: safeDuration,
+      newTotalDaysLeft: safeDuration,
+      newExpiresAtMs: nowMs + cycleMs,
+    };
+  }
+
+  const normalized = currentExpiresAt.includes(" ") && !currentExpiresAt.includes("T")
+    ? currentExpiresAt.replace(" ", "T")
+    : currentExpiresAt;
+  const prevExpMs = new Date(normalized).getTime();
+
+  if (Number.isNaN(prevExpMs)) {
+    return {
+      isCurrentlyExpired: false,
+      lateDays: 0,
+      daysGained: safeDuration,
+      newTotalDaysLeft: safeDuration,
+      newExpiresAtMs: nowMs + cycleMs,
+    };
+  }
+
+  const isCurrentlyExpired = prevExpMs <= nowMs;
+  const lateDays = isCurrentlyExpired ? Math.max(0, Math.floor((nowMs - prevExpMs) / dayMs)) : 0;
+
+  let cycleEnd = prevExpMs + cycleMs;
+  while (cycleEnd <= nowMs) {
+    cycleEnd += cycleMs;
+  }
+
+  const newTotalDaysLeft = Math.max(0, Math.ceil((cycleEnd - nowMs) / dayMs));
+  const daysGained = isCurrentlyExpired ? newTotalDaysLeft : safeDuration;
+
+  return {
+    isCurrentlyExpired,
+    lateDays,
+    daysGained,
+    newTotalDaysLeft,
+    newExpiresAtMs: cycleEnd,
+  };
 }

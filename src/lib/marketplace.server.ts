@@ -130,9 +130,9 @@ export async function getDbProducts(): Promise<Product[]> {
           p.vendor_id IN ('nexora', 'nexora-official', 'gujju-official')
           OR NOT EXISTS (
             SELECT 1 FROM vendor_subscriptions vs
-            WHERE vs.vendor_id = p.vendor_id
+            WHERE vs.vendor_id COLLATE utf8mb4_unicode_ci = p.vendor_id COLLATE utf8mb4_unicode_ci
               AND vs.created_at = (
-                SELECT MAX(vs2.created_at) FROM vendor_subscriptions vs2 WHERE vs2.vendor_id = p.vendor_id
+                SELECT MAX(vs2.created_at) FROM vendor_subscriptions vs2 WHERE vs2.vendor_id COLLATE utf8mb4_unicode_ci = p.vendor_id COLLATE utf8mb4_unicode_ci
               )
               AND vs.expires_at < NOW()
           )
@@ -494,6 +494,8 @@ export interface SellerApplicationDetails {
   selectedPlanName?: string | undefined;
   planPricePaid?: number | undefined;
   planPaymentRef?: string | undefined;
+  includeHomeBanner?: boolean | undefined;
+  categoryBannerMode?: CategoryBannerMode | undefined;
 }
 
 async function ensureSellerAppDetailsColumn(): Promise<void> {
@@ -2260,6 +2262,10 @@ export async function updateSellerAppStatus(
             vendorId,
             details.selectedPlanId,
             details.planPaymentRef,
+            {
+              includeHomeBanner: Boolean(details.includeHomeBanner),
+              categoryBannerMode: details.categoryBannerMode || "none",
+            },
           ).catch(() => {});
         } else {
           await getVendorPlanStatusInDb(vendorId).catch(() => {});
@@ -3669,6 +3675,9 @@ export async function updateVendorRegistrationDetailsInDb(
 
 import {
   calculateExtraProductSlotsPrice,
+  calculatePlanTotalWithBanners,
+  type BannerAddonSelection,
+  type CategoryBannerMode,
   type ExtraProductTier,
 } from "./pricing";
 
@@ -3681,6 +3690,11 @@ export interface SellerPlanRecord {
   isFixedLimit: boolean;
   allowExtraProducts: boolean;
   extraTiers: ExtraProductTier[];
+  allowHomeBanner: boolean;
+  homeBannerPrice: number;
+  allowCategoryBanner: boolean;
+  categoryBannerSinglePrice: number;
+  categoryBannerMultiPrice: number;
   isDefault: boolean;
   isActive: boolean;
   description: string;
@@ -3694,6 +3708,9 @@ export interface VendorPlanStatus {
   baseLimit: number;
   extraSlots: number;
   extraPaid: number;
+  hasHomeBanner: boolean;
+  categoryBannerMode: CategoryBannerMode;
+  bannerPaid: number;
   totalLimit: number;
   usedSlots: number;
   remainingSlots: number;
@@ -3740,7 +3757,7 @@ export async function ensureSellerPlansAndLogsTables(): Promise<void> {
         is_active BOOLEAN NOT NULL DEFAULT TRUE,
         description VARCHAR(500) NULL,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-      )
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
 
     await query<ResultSetHeader>(`
@@ -3762,7 +3779,7 @@ export async function ensureSellerPlansAndLogsTables(): Promise<void> {
         status ENUM('Active', 'Expired') NOT NULL DEFAULT 'Active',
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         INDEX idx_vs_vendor (vendor_id)
-      )
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
 
     await query<ResultSetHeader>(`
@@ -3779,8 +3796,25 @@ export async function ensureSellerPlansAndLogsTables(): Promise<void> {
         customer_phone VARCHAR(30) NOT NULL,
         vendor_whatsapp VARCHAR(30) NOT NULL,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-      )
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
+
+    await query<ResultSetHeader>(
+      `ALTER TABLE vendor_subscriptions CONVERT TO CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`,
+    ).catch(() => {});
+
+    for (const alterSql of [
+      `ALTER TABLE seller_plans ADD COLUMN allow_home_banner BOOLEAN NOT NULL DEFAULT TRUE`,
+      `ALTER TABLE seller_plans ADD COLUMN home_banner_price DECIMAL(10,2) NOT NULL DEFAULT 200.00`,
+      `ALTER TABLE seller_plans ADD COLUMN allow_category_banner BOOLEAN NOT NULL DEFAULT TRUE`,
+      `ALTER TABLE seller_plans ADD COLUMN category_banner_single_price DECIMAL(10,2) NOT NULL DEFAULT 150.00`,
+      `ALTER TABLE seller_plans ADD COLUMN category_banner_multi_price DECIMAL(10,2) NOT NULL DEFAULT 300.00`,
+      `ALTER TABLE vendor_subscriptions ADD COLUMN has_home_banner BOOLEAN NOT NULL DEFAULT FALSE`,
+      `ALTER TABLE vendor_subscriptions ADD COLUMN category_banner_mode VARCHAR(20) NOT NULL DEFAULT 'none'`,
+      `ALTER TABLE vendor_subscriptions ADD COLUMN banner_paid DECIMAL(10,2) NOT NULL DEFAULT 0.00`,
+    ]) {
+      await query<ResultSetHeader>(alterSql).catch(() => {});
+    }
 
     const [cnt] = await query<RowDataPacket[]>(`SELECT COUNT(*) AS c FROM seller_plans`);
     if (Number(cnt?.["c"] || 0) === 0) {
@@ -3828,7 +3862,9 @@ export async function getSellerPlansInDb(): Promise<SellerPlanRecord[]> {
   try {
     await ensureSellerPlansAndLogsTables();
     const rows = await query<RowDataPacket[]>(
-      `SELECT id, name, price, duration_days, base_product_limit, is_fixed_limit, allow_extra_products, extra_tiers_json, is_default, is_active, description
+      `SELECT id, name, price, duration_days, base_product_limit, is_fixed_limit, allow_extra_products, extra_tiers_json,
+              allow_home_banner, home_banner_price, allow_category_banner, category_banner_single_price, category_banner_multi_price,
+              is_default, is_active, description
        FROM seller_plans
        ORDER BY price ASC, created_at ASC`,
     );
@@ -3841,6 +3877,14 @@ export async function getSellerPlansInDb(): Promise<SellerPlanRecord[]> {
       isFixedLimit: Boolean(Number(r["is_fixed_limit"])),
       allowExtraProducts: Boolean(Number(r["allow_extra_products"])),
       extraTiers: parseTiersJson(r["extra_tiers_json"]),
+      allowHomeBanner: r["allow_home_banner"] == null ? true : Boolean(Number(r["allow_home_banner"])),
+      homeBannerPrice: r["home_banner_price"] == null ? 200 : Number(r["home_banner_price"]),
+      allowCategoryBanner:
+        r["allow_category_banner"] == null ? true : Boolean(Number(r["allow_category_banner"])),
+      categoryBannerSinglePrice:
+        r["category_banner_single_price"] == null ? 150 : Number(r["category_banner_single_price"]),
+      categoryBannerMultiPrice:
+        r["category_banner_multi_price"] == null ? 300 : Number(r["category_banner_multi_price"]),
       isDefault: Boolean(Number(r["is_default"])),
       isActive: Boolean(Number(r["is_active"])),
       description: r["description"] ? String(r["description"]) : "",
@@ -3859,6 +3903,11 @@ export async function saveSellerPlanInDb(data: {
   isFixedLimit: boolean;
   allowExtraProducts: boolean;
   extraTiers: ExtraProductTier[];
+  allowHomeBanner?: boolean | undefined;
+  homeBannerPrice?: number | undefined;
+  allowCategoryBanner?: boolean | undefined;
+  categoryBannerSinglePrice?: number | undefined;
+  categoryBannerMultiPrice?: number | undefined;
   isDefault: boolean;
   isActive: boolean;
   description?: string | undefined;
@@ -3878,10 +3927,16 @@ export async function saveSellerPlanInDb(data: {
       await query<ResultSetHeader>(`UPDATE seller_plans SET is_default = FALSE`);
     }
 
+    const allowHomeBanner = data.allowHomeBanner !== false;
+    const homeBannerPrice = Math.max(0, Number(data.homeBannerPrice ?? 200));
+    const allowCategoryBanner = data.allowCategoryBanner !== false;
+    const categoryBannerSinglePrice = Math.max(0, Number(data.categoryBannerSinglePrice ?? 150));
+    const categoryBannerMultiPrice = Math.max(0, Number(data.categoryBannerMultiPrice ?? 300));
+
     const tiersJson = JSON.stringify(data.extraTiers || []);
     await query<ResultSetHeader>(
-      `INSERT INTO seller_plans (id, name, price, duration_days, base_product_limit, is_fixed_limit, allow_extra_products, extra_tiers_json, is_default, is_active, description)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO seller_plans (id, name, price, duration_days, base_product_limit, is_fixed_limit, allow_extra_products, extra_tiers_json, allow_home_banner, home_banner_price, allow_category_banner, category_banner_single_price, category_banner_multi_price, is_default, is_active, description)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE
          name = VALUES(name),
          price = VALUES(price),
@@ -3890,6 +3945,11 @@ export async function saveSellerPlanInDb(data: {
          is_fixed_limit = VALUES(is_fixed_limit),
          allow_extra_products = VALUES(allow_extra_products),
          extra_tiers_json = VALUES(extra_tiers_json),
+         allow_home_banner = VALUES(allow_home_banner),
+         home_banner_price = VALUES(home_banner_price),
+         allow_category_banner = VALUES(allow_category_banner),
+         category_banner_single_price = VALUES(category_banner_single_price),
+         category_banner_multi_price = VALUES(category_banner_multi_price),
          is_default = VALUES(is_default),
          is_active = VALUES(is_active),
          description = VALUES(description)`,
@@ -3902,6 +3962,11 @@ export async function saveSellerPlanInDb(data: {
         data.isFixedLimit ? 1 : 0,
         data.allowExtraProducts ? 1 : 0,
         tiersJson,
+        allowHomeBanner ? 1 : 0,
+        homeBannerPrice,
+        allowCategoryBanner ? 1 : 0,
+        categoryBannerSinglePrice,
+        categoryBannerMultiPrice,
         data.isDefault ? 1 : 0,
         data.isActive ? 1 : 0,
         (data.description || "").trim(),
@@ -3919,6 +3984,11 @@ export async function saveSellerPlanInDb(data: {
         isFixedLimit: data.isFixedLimit,
         allowExtraProducts: data.allowExtraProducts,
         extraTiers: data.extraTiers || [],
+        allowHomeBanner,
+        homeBannerPrice,
+        allowCategoryBanner,
+        categoryBannerSinglePrice,
+        categoryBannerMultiPrice,
         isDefault: data.isDefault,
         isActive: data.isActive,
         description: (data.description || "").trim(),
@@ -3944,7 +4014,7 @@ export async function getVendorPlanStatusInDb(vendorId: string): Promise<VendorP
   try {
     await ensureSellerPlansAndLogsTables();
     const subRows = await query<RowDataPacket[]>(
-      `SELECT id, plan_id, plan_name, price_paid, base_limit, extra_slots, extra_paid, is_fixed_limit, allow_extra_products, extra_tiers_json,
+      `SELECT id, plan_id, plan_name, price_paid, base_limit, extra_slots, extra_paid, has_home_banner, category_banner_mode, banner_paid, is_fixed_limit, allow_extra_products, extra_tiers_json,
               DATE_FORMAT(starts_at, '%Y-%m-%d %H:%i') AS starts_at_str,
               DATE_FORMAT(expires_at, '%Y-%m-%d %H:%i') AS expires_at_str,
               DATEDIFF(expires_at, NOW()) AS days_left,
@@ -3979,7 +4049,7 @@ export async function getVendorPlanStatusInDb(vendorId: string): Promise<VendorP
         ],
       );
       const refreshed = await query<RowDataPacket[]>(
-        `SELECT id, plan_id, plan_name, price_paid, base_limit, extra_slots, extra_paid, is_fixed_limit, allow_extra_products, extra_tiers_json,
+        `SELECT id, plan_id, plan_name, price_paid, base_limit, extra_slots, extra_paid, has_home_banner, category_banner_mode, banner_paid, is_fixed_limit, allow_extra_products, extra_tiers_json,
                 DATE_FORMAT(starts_at, '%Y-%m-%d %H:%i') AS starts_at_str,
                 DATE_FORMAT(expires_at, '%Y-%m-%d %H:%i') AS expires_at_str,
                 DATEDIFF(expires_at, NOW()) AS days_left,
@@ -4022,6 +4092,10 @@ export async function getVendorPlanStatusInDb(vendorId: string): Promise<VendorP
     const daysLeft = Math.max(0, Number(sub["days_left"] ?? 0));
     const isExpired = Boolean(Number(sub["is_expired"]));
 
+    const rawBannerMode = String(sub["category_banner_mode"] || "none");
+    const categoryBannerMode: CategoryBannerMode =
+      rawBannerMode === "single" || rawBannerMode === "multiple" ? rawBannerMode : "none";
+
     return {
       subscriptionId: String(sub["id"]),
       planId: String(sub["plan_id"]),
@@ -4030,6 +4104,9 @@ export async function getVendorPlanStatusInDb(vendorId: string): Promise<VendorP
       baseLimit,
       extraSlots,
       extraPaid: Number(sub["extra_paid"]) || 0,
+      hasHomeBanner: Boolean(Number(sub["has_home_banner"] ?? 0)),
+      categoryBannerMode,
+      bannerPaid: Number(sub["banner_paid"] ?? 0),
       totalLimit,
       usedSlots,
       remainingSlots: Math.max(0, totalLimit - usedSlots),
@@ -4051,6 +4128,7 @@ export async function subscribeVendorPlanInDb(
   vendorId: string,
   planId: string,
   paymentRef?: string,
+  bannerSelection?: BannerAddonSelection,
 ): Promise<{ success: boolean; status?: VendorPlanStatus | null; message?: string }> {
   try {
     await ensureSellerPlansAndLogsTables();
@@ -4090,21 +4168,32 @@ export async function subscribeVendorPlanInDb(
     const fmtMySqlDt = (d: Date) =>
       `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;
 
+    const sel: BannerAddonSelection = {
+      includeHomeBanner: Boolean(bannerSelection?.includeHomeBanner && plan.allowHomeBanner),
+      categoryBannerMode: plan.allowCategoryBanner
+        ? (bannerSelection?.categoryBannerMode ?? "none")
+        : "none",
+    };
+    const pricingBreakdown = calculatePlanTotalWithBanners(plan.price, plan, sel);
+
     const subId = `sub-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     await query<ResultSetHeader>(
       `UPDATE vendor_subscriptions SET status = 'Expired' WHERE vendor_id = ? AND status = 'Active'`,
       [vendorId],
     );
     await query<ResultSetHeader>(
-      `INSERT INTO vendor_subscriptions (id, vendor_id, plan_id, plan_name, price_paid, base_limit, extra_slots, extra_paid, is_fixed_limit, allow_extra_products, extra_tiers_json, starts_at, expires_at, payment_ref, status)
-       VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, 'Active')`,
+      `INSERT INTO vendor_subscriptions (id, vendor_id, plan_id, plan_name, price_paid, base_limit, extra_slots, extra_paid, has_home_banner, category_banner_mode, banner_paid, is_fixed_limit, allow_extra_products, extra_tiers_json, starts_at, expires_at, payment_ref, status)
+       VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Active')`,
       [
         subId,
         vendorId,
         plan.id,
         plan.name,
-        plan.price,
+        pricingBreakdown.totalPayable,
         plan.baseProductLimit,
+        sel.includeHomeBanner ? 1 : 0,
+        sel.categoryBannerMode,
+        pricingBreakdown.bannerTotalFee,
         plan.isFixedLimit ? 1 : 0,
         plan.allowExtraProducts ? 1 : 0,
         JSON.stringify(plan.extraTiers),
@@ -4162,6 +4251,179 @@ export async function purchaseVendorExtraSlotsInDb(
   } catch (err) {
     console.error("[MySQL] purchaseVendorExtraSlotsInDb error:", err);
     return { success: false, message: "Could not purchase extra product slots." };
+  }
+}
+
+export async function purchaseVendorBannerAddonInDb(
+  vendorId: string,
+  addon: { includeHomeBanner?: boolean; categoryBannerMode?: CategoryBannerMode },
+  paymentRef?: string,
+): Promise<{ success: boolean; status?: VendorPlanStatus | null; charged?: number; message?: string }> {
+  try {
+    const current = await getVendorPlanStatusInDb(vendorId);
+    if (!current) {
+      return { success: false, message: "No active seller plan found." };
+    }
+    if (current.isExpired) {
+      return { success: false, message: "Your plan has expired. Please renew first." };
+    }
+
+    const plans = await getSellerPlansInDb();
+    const plan = plans.find((p) => p.id === current.planId);
+    if (!plan) {
+      return { success: false, message: "Current plan configuration not found." };
+    }
+
+    const addHome = Boolean(addon.includeHomeBanner && !current.hasHomeBanner && plan.allowHomeBanner);
+    const homeFee = addHome ? Math.max(0, Number(plan.homeBannerPrice) || 0) : 0;
+
+    let newCategoryMode: CategoryBannerMode = current.categoryBannerMode;
+    let catFee = 0;
+    const requestedCat = addon.categoryBannerMode ?? "none";
+    if (plan.allowCategoryBanner) {
+      if (current.categoryBannerMode === "none" && requestedCat === "single") {
+        newCategoryMode = "single";
+        catFee = Math.max(0, Number(plan.categoryBannerSinglePrice) || 0);
+      } else if (current.categoryBannerMode === "none" && requestedCat === "multiple") {
+        newCategoryMode = "multiple";
+        catFee = Math.max(0, Number(plan.categoryBannerMultiPrice) || 0);
+      } else if (current.categoryBannerMode === "single" && requestedCat === "multiple") {
+        newCategoryMode = "multiple";
+        catFee = Math.max(
+          0,
+          (Number(plan.categoryBannerMultiPrice) || 0) -
+            (Number(plan.categoryBannerSinglePrice) || 0),
+        );
+      }
+    }
+
+    const totalAddonFee = homeFee + catFee;
+    if (!addHome && newCategoryMode === current.categoryBannerMode) {
+      return { success: false, message: "Select at least one new banner add-on to purchase." };
+    }
+
+    await query<ResultSetHeader>(
+      `UPDATE vendor_subscriptions
+       SET has_home_banner = ?,
+           category_banner_mode = ?,
+           banner_paid = banner_paid + ?,
+           price_paid = price_paid + ?,
+           payment_ref = COALESCE(?, payment_ref)
+       WHERE id = ?`,
+      [
+        current.hasHomeBanner || addHome ? 1 : 0,
+        newCategoryMode,
+        totalAddonFee,
+        totalAddonFee,
+        paymentRef || null,
+        current.subscriptionId,
+      ],
+    );
+
+    const updated = await getVendorPlanStatusInDb(vendorId);
+    return { success: true, status: updated, charged: totalAddonFee };
+  } catch (err) {
+    console.error("[MySQL] purchaseVendorBannerAddonInDb error:", err);
+    return { success: false, message: "Could not purchase banner add-on." };
+  }
+}
+
+export type AdminVendorSubscriptionRecord = {
+  id: string;
+  vendorId: string;
+  vendorName: string;
+  planId: string;
+  planName: string;
+  pricePaid: number;
+  baseLimit: number;
+  extraSlots: number;
+  extraPaid: number;
+  hasHomeBanner: boolean;
+  categoryBannerMode: CategoryBannerMode;
+  bannerPaid: number;
+  uploadedBannersCount: number;
+  isFixedLimit: boolean;
+  startsAt: string;
+  expiresAt: string;
+  purchasedAt: string;
+  daysLeft: number;
+  overdueDays: number;
+  lateDays: number;
+  grantedDays: number;
+  isExpired: boolean;
+  paymentRef: string;
+  status: string;
+};
+
+export async function getAllVendorSubscriptionsInDb(): Promise<AdminVendorSubscriptionRecord[]> {
+  try {
+    await ensureSellerPlansAndLogsTables();
+    await ensureCategoryBannersTable();
+    const rows = await query<RowDataPacket[]>(
+      `SELECT vs.id,
+              vs.vendor_id,
+              COALESCE(v.name, vs.vendor_id) AS vendor_name,
+              vs.plan_id,
+              vs.plan_name,
+              vs.price_paid,
+              vs.base_limit,
+              vs.extra_slots,
+              vs.extra_paid,
+              vs.has_home_banner,
+              vs.category_banner_mode,
+              vs.banner_paid,
+              vs.is_fixed_limit,
+              DATE_FORMAT(vs.starts_at, '%Y-%m-%d %H:%i') AS starts_at_str,
+              DATE_FORMAT(vs.expires_at, '%Y-%m-%d %H:%i') AS expires_at_str,
+              DATE_FORMAT(vs.created_at, '%Y-%m-%d %H:%i') AS purchased_at_str,
+              GREATEST(0, DATEDIFF(vs.expires_at, NOW())) AS days_left,
+              GREATEST(0, DATEDIFF(NOW(), vs.expires_at)) AS overdue_days,
+              GREATEST(0, DATEDIFF(vs.created_at, vs.starts_at)) AS late_days,
+              GREATEST(0, DATEDIFF(vs.expires_at, vs.created_at)) AS granted_days,
+              (vs.expires_at < NOW()) AS is_expired,
+              vs.payment_ref,
+              vs.status,
+              (SELECT COUNT(*) FROM category_banners cb WHERE cb.vendor_id COLLATE utf8mb4_unicode_ci = vs.vendor_id COLLATE utf8mb4_unicode_ci) AS banner_count
+       FROM vendor_subscriptions vs
+       LEFT JOIN vendors v ON v.id COLLATE utf8mb4_unicode_ci = vs.vendor_id COLLATE utf8mb4_unicode_ci
+       ORDER BY vs.created_at DESC`,
+    );
+
+    return rows.map((r) => {
+      const rawCatMode = String(r["category_banner_mode"] || "none");
+      const categoryBannerMode: CategoryBannerMode =
+        rawCatMode === "single" || rawCatMode === "multiple" ? rawCatMode : "none";
+      const isExpired = Boolean(Number(r["is_expired"]));
+      return {
+        id: String(r["id"]),
+        vendorId: String(r["vendor_id"]),
+        vendorName: String(r["vendor_name"] || r["vendor_id"]),
+        planId: String(r["plan_id"]),
+        planName: String(r["plan_name"]),
+        pricePaid: Number(r["price_paid"]) || 0,
+        baseLimit: Number(r["base_limit"]) || 5,
+        extraSlots: Number(r["extra_slots"]) || 0,
+        extraPaid: Number(r["extra_paid"]) || 0,
+        hasHomeBanner: Boolean(Number(r["has_home_banner"] ?? 0)),
+        categoryBannerMode,
+        bannerPaid: Number(r["banner_paid"] ?? 0),
+        uploadedBannersCount: Number(r["banner_count"]) || 0,
+        isFixedLimit: Boolean(Number(r["is_fixed_limit"])),
+        startsAt: String(r["starts_at_str"] || ""),
+        expiresAt: String(r["expires_at_str"] || ""),
+        purchasedAt: String(r["purchased_at_str"] || ""),
+        daysLeft: isExpired ? 0 : Math.max(0, Number(r["days_left"] ?? 0)),
+        overdueDays: isExpired ? Math.max(0, Number(r["overdue_days"] ?? 0)) : 0,
+        lateDays: Math.max(0, Number(r["late_days"] ?? 0)),
+        grantedDays: Math.max(0, Number(r["granted_days"] ?? 0)),
+        isExpired,
+        paymentRef: r["payment_ref"] ? String(r["payment_ref"]) : "",
+        status: String(r["status"] || (isExpired ? "Expired" : "Active")),
+      };
+    });
+  } catch (err) {
+    console.error("[MySQL] getAllVendorSubscriptionsInDb error:", err);
+    return [];
   }
 }
 
@@ -4240,6 +4502,7 @@ export async function getWhatsappInquiryLogsInDb(): Promise<WhatsappInquiryLogRe
 export interface CategoryBannerRecord {
   id: string;
   categoryId: string;
+  vendorId?: string | null;
   title: string;
   subtitle: string;
   image: string;
@@ -4258,6 +4521,7 @@ async function ensureCategoryBannersTable(): Promise<void> {
       CREATE TABLE IF NOT EXISTS category_banners (
         id VARCHAR(64) PRIMARY KEY,
         category_id VARCHAR(64) NOT NULL,
+        vendor_id VARCHAR(64) NULL,
         title VARCHAR(180) NULL,
         subtitle VARCHAR(300) NULL,
         image MEDIUMTEXT NOT NULL,
@@ -4267,8 +4531,11 @@ async function ensureCategoryBannersTable(): Promise<void> {
         is_active BOOLEAN NOT NULL DEFAULT TRUE,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         INDEX idx_cb_cat (category_id)
-      )
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
     `);
+    await query<ResultSetHeader>(
+      `ALTER TABLE category_banners ADD COLUMN vendor_id VARCHAR(64) NULL`,
+    ).catch(() => {});
     categoryBannersEnsured = true;
   } catch {
     // Non-fatal if DB offline
@@ -4282,14 +4549,33 @@ export async function getCategoryBannersInDb(
     await ensureCategoryBannersTable();
     const rows = categoryId
       ? await query<RowDataPacket[]>(
-          `SELECT id, category_id, title, subtitle, image, cta_text, redirect_url, display_order, is_active
-           FROM category_banners
-           WHERE category_id = ?
-           ORDER BY display_order ASC, created_at DESC`,
+          `SELECT cb.id, cb.category_id, cb.vendor_id, cb.title, cb.subtitle, cb.image, cb.cta_text, cb.redirect_url, cb.display_order, cb.is_active
+           FROM category_banners cb
+           WHERE cb.category_id = ?
+             AND (
+               cb.vendor_id IS NULL
+               OR cb.vendor_id = ''
+               OR EXISTS (
+                 SELECT 1 FROM vendor_subscriptions vs
+                 WHERE vs.vendor_id COLLATE utf8mb4_unicode_ci = cb.vendor_id COLLATE utf8mb4_unicode_ci
+                   AND vs.id = (
+                     SELECT vs2.id FROM vendor_subscriptions vs2
+                     WHERE vs2.vendor_id COLLATE utf8mb4_unicode_ci = cb.vendor_id COLLATE utf8mb4_unicode_ci
+                     ORDER BY vs2.created_at DESC
+                     LIMIT 1
+                   )
+                   AND vs.expires_at >= NOW()
+                   AND (
+                     (cb.category_id = 'homepage' AND vs.has_home_banner = 1)
+                     OR (cb.category_id <> 'homepage' AND vs.category_banner_mode IN ('single', 'multiple'))
+                   )
+               )
+             )
+           ORDER BY cb.display_order ASC, cb.created_at DESC`,
           [categoryId],
         )
       : await query<RowDataPacket[]>(
-          `SELECT id, category_id, title, subtitle, image, cta_text, redirect_url, display_order, is_active
+          `SELECT id, category_id, vendor_id, title, subtitle, image, cta_text, redirect_url, display_order, is_active
            FROM category_banners
            ORDER BY category_id ASC, display_order ASC, created_at DESC`,
         );
@@ -4297,6 +4583,7 @@ export async function getCategoryBannersInDb(
     return rows.map((r) => ({
       id: String(r["id"]),
       categoryId: String(r["category_id"]),
+      vendorId: r["vendor_id"] ? String(r["vendor_id"]) : null,
       title: r["title"] ? String(r["title"]) : "",
       subtitle: r["subtitle"] ? String(r["subtitle"]) : "",
       image: String(r["image"]),
@@ -4313,6 +4600,7 @@ export async function getCategoryBannersInDb(
 export async function saveCategoryBannerInDb(data: {
   id?: string | undefined;
   categoryId: string;
+  vendorId?: string | undefined;
   title?: string | undefined;
   subtitle?: string | undefined;
   image: string;
@@ -4320,18 +4608,20 @@ export async function saveCategoryBannerInDb(data: {
   redirectUrl?: string | undefined;
   displayOrder?: number | undefined;
   isActive?: boolean | undefined;
-}): Promise<{ success: boolean; banner?: CategoryBannerRecord }> {
+}): Promise<{ success: boolean; banner?: CategoryBannerRecord; error?: string }> {
   try {
     await ensureCategoryBannersTable();
     const id = data.id?.trim() || `cban-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`;
     const displayOrder = Number(data.displayOrder) || 0;
     const isActive = data.isActive !== false;
+    const vendorId = data.vendorId?.trim() || null;
 
     await query<ResultSetHeader>(
-      `INSERT INTO category_banners (id, category_id, title, subtitle, image, cta_text, redirect_url, display_order, is_active)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO category_banners (id, category_id, vendor_id, title, subtitle, image, cta_text, redirect_url, display_order, is_active)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
        ON DUPLICATE KEY UPDATE
          category_id = VALUES(category_id),
+         vendor_id = COALESCE(VALUES(vendor_id), vendor_id),
          title = VALUES(title),
          subtitle = VALUES(subtitle),
          image = VALUES(image),
@@ -4342,6 +4632,7 @@ export async function saveCategoryBannerInDb(data: {
       [
         id,
         data.categoryId.trim(),
+        vendorId,
         (data.title || "").trim(),
         (data.subtitle || "").trim(),
         data.image.trim(),
@@ -4357,6 +4648,7 @@ export async function saveCategoryBannerInDb(data: {
       banner: {
         id,
         categoryId: data.categoryId.trim(),
+        vendorId,
         title: (data.title || "").trim(),
         subtitle: (data.subtitle || "").trim(),
         image: data.image.trim(),
@@ -4368,7 +4660,7 @@ export async function saveCategoryBannerInDb(data: {
     };
   } catch (err) {
     console.error("[MySQL] saveCategoryBannerInDb error:", err);
-    return { success: false };
+    return { success: false, error: (err as Error).message };
   }
 }
 
