@@ -12,12 +12,12 @@ export function Footer() {
     <footer className="relative mt-24 overflow-hidden bg-navy-gradient text-pearl">
       <div className="pointer-events-none absolute -right-40 -top-40 h-[520px] w-[520px] animate-spin-slow rounded-full border border-dashed border-gold/25" />
       <div className="pointer-events-none absolute -right-20 -top-20 h-[360px] w-[360px] animate-spin-reverse rounded-full border border-gold/15" />
-      <div className="relative w-full px-4 pt-10 pb-5 md:px-8">
+      <div className="relative mx-auto max-w-[1360px] px-4 pt-12 pb-6 md:px-8">
         <div className="grid grid-cols-1 gap-10 pb-8 sm:grid-cols-2 lg:grid-cols-[1.5fr_1fr_1fr_1fr]">
           <Reveal>
             <Logo light />
-            <p className="mt-4 max-w-sm text-sm text-pearl/60">
-              A global marketplace for premium products from the world's most trusted makers.
+            <p className="mt-4 max-w-sm text-sm leading-relaxed text-pearl/65">
+              Curated luxury essentials, fashion, electronics, and lifestyle finds from verified Indian &amp; global sellers.
             </p>
             <form
               onSubmit={(e) => {
@@ -26,8 +26,8 @@ export function Footer() {
                   toast.error("Please enter a valid email");
                   return;
                 }
-                toast.success("Welcome to the inner circle ✨", {
-                  description: "Your 10% code NEXORA10 is on its way.",
+                toast.success("Welcome to Gujju ni Dukan ✨", {
+                  description: "You're subscribed for exclusive drops and seasonal offers.",
                 });
                 setEmail("");
               }}
@@ -63,7 +63,7 @@ export function Footer() {
           </Reveal>
           <Reveal delay={0.08}>
             <p className="mb-4 font-display text-lg text-gold-soft">Shop</p>
-            <ul className="space-y-2 text-sm text-pearl/70">
+            <ul className="space-y-2.5 text-sm text-pearl/70">
               <li>
                 <Link to="/shop" search={{ cat: "fashion" }} className="transition hover:text-gold-soft">
                   Fashion
@@ -76,17 +76,17 @@ export function Footer() {
               </li>
               <li>
                 <Link to="/shop" search={{ cat: "home" }} className="transition hover:text-gold-soft">
-                  Home Decor
+                  Home &amp; Living
                 </Link>
               </li>
               <li>
-                <Link to="/deals" className="transition hover:text-gold-soft">Deals</Link>
+                <Link to="/deals" className="transition hover:text-gold-soft">Hot Deals</Link>
               </li>
             </ul>
           </Reveal>
           <Reveal delay={0.14}>
-            <p className="mb-4 font-display text-lg text-gold-soft">Sell</p>
-            <ul className="space-y-2 text-sm text-pearl/70">
+            <p className="mb-4 font-display text-lg text-gold-soft">Marketplace</p>
+            <ul className="space-y-2.5 text-sm text-pearl/70">
               <li>
                 <Link
                   to="/seller"
@@ -97,19 +97,16 @@ export function Footer() {
                 </Link>
               </li>
               <li>
-                <Link to="/vendor-dashboard" className="transition hover:text-gold-soft">Seller Dashboard</Link>
-              </li>
-              <li>
                 <Link to="/vendors" className="transition hover:text-gold-soft">Our Sellers</Link>
               </li>
               <li>
-                <Link to="/admin" className="transition hover:text-gold-soft">Admin Console</Link>
+                <Link to="/shop" className="transition hover:text-gold-soft">All Products</Link>
               </li>
             </ul>
           </Reveal>
           <Reveal delay={0.2}>
             <p className="mb-4 font-display text-lg text-gold-soft">Help</p>
-            <ul className="space-y-2 text-sm text-pearl/70">
+            <ul className="space-y-2.5 text-sm text-pearl/70">
               <li>
                 <Link to="/account" search={{ tab: "orders" }} className="transition hover:text-gold-soft">
                   Track order
@@ -121,7 +118,11 @@ export function Footer() {
               <li>
                 <Link to="/cart" className="transition hover:text-gold-soft">Shopping bag</Link>
               </li>
-              <li>Privacy · Terms</li>
+              <li>
+                <Link to="/account" search={{ tab: "wishlist" }} className="transition hover:text-gold-soft">
+                  Wishlist
+                </Link>
+              </li>
             </ul>
           </Reveal>
         </div>

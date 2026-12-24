@@ -31,7 +31,7 @@ export function QuickView({ product, onClose }: { product: Product; onClose: () 
         >
           <X className="h-4 w-4" />
         </button>
-        <div className="bg-pearl-gradient p-6">
+        <div className="bg-[#faf6ef] p-6 dark:bg-[#f4efe6]">
           <img
             src={resolveImg(product.image)}
             alt={product.name}
@@ -39,14 +39,18 @@ export function QuickView({ product, onClose }: { product: Product; onClose: () 
           />
         </div>
         <div className="p-7">
-          <h3 className="font-display text-2xl">{product.name}</h3>
+          <h3 className="font-display text-2xl text-foreground">{product.name}</h3>
           <div className="mt-2 flex items-center gap-2 text-sm text-muted-foreground">
             <Stars value={product.rating} /> {product.reviews} reviews
           </div>
           <div className="mt-4 flex items-baseline gap-3">
-            <span className="text-2xl font-bold">{inr(product.price)}</span>
-            <span className="text-muted-foreground line-through">{inr(product.mrp)}</span>
-            <span className="font-semibold text-sale">{discount(product)}% off</span>
+            <span className="text-2xl font-bold text-foreground">{inr(product.price)}</span>
+            {product.mrp > product.price && (
+              <>
+                <span className="text-muted-foreground line-through">{inr(product.mrp)}</span>
+                <span className="font-semibold text-sale">{discount(product)}% off</span>
+              </>
+            )}
           </div>
           <p className="mt-4 text-sm text-muted-foreground">{product.description}</p>
           <div className="mt-6 flex gap-3">

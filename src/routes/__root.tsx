@@ -17,6 +17,7 @@ import { CartDrawer } from "@/components/shop/CartDrawer";
 import { FlyToCartLayer } from "@/components/shop/FlyToCartLayer";
 import { AuthModal } from "@/components/shop/AuthModal";
 import { QuickMenu } from "@/components/shop/QuickMenu";
+import { SnowfallOverlay } from "@/components/shop/SnowfallOverlay";
 import { ScrollProgressBar } from "@/components/shop/bits";
 import { useStore } from "@/lib/store";
 import { fetchCategoriesFn, fetchProductsFn, fetchVendorsFn } from "@/lib/api";
@@ -159,8 +160,25 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  const snowEnabled = useStore((s) => s.snowEnabled);
+  const theme = useStore((s) => s.theme);
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", theme === "dark");
+  }, [theme]);
   useEffect(() => {
     void useStore.persist.rehydrate();
+    let ch: BroadcastChannel | null = null;
+    try {
+      ch = new BroadcastChannel("gujju-snow-mode");
+      ch.onmessage = (ev) => {
+        if (typeof ev.data?.snowEnabled === "boolean") {
+          useStore.setState({ snowEnabled: ev.data.snowEnabled });
+        }
+        if (typeof ev.data?.christmasEnabled === "boolean") {
+          useStore.setState({ christmasEnabled: ev.data.christmasEnabled });
+        }
+      };
+    } catch { }
     Promise.all([fetchProductsFn(), fetchVendorsFn(), fetchCategoriesFn()])
       .then(([prods, vends, cats]) => {
         useStore.getState().setCatalog(prods, vends);
@@ -177,7 +195,10 @@ function RootComponent() {
           );
         }
       })
-      .catch(() => {});
+      .catch(() => { });
+    return () => {
+      ch?.close();
+    };
   }, []);
   const isDash = useRouterState({
     select: (s) =>
@@ -196,6 +217,7 @@ function RootComponent() {
         </div>
       )}
       {!isDash && <Header />}
+      {!isDash && <SnowfallOverlay enabled={snowEnabled} />}
       {!isDash && <CartDrawer />}
       {!isDash && <FlyToCartLayer />}
       <AuthModal />

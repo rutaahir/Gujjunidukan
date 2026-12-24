@@ -34,6 +34,7 @@ import {
   Clock,
   Crown,
   MessageCircle,
+  Snowflake,
   Truck,
   XCircle,
 } from "lucide-react";
@@ -82,6 +83,9 @@ import {
   openOfficialRazorpayCheckout,
 } from "@/components/shop/RazorpayTestModal";
 import { cn } from "@/lib/utils";
+import { SnowfallOverlay } from "@/components/shop/SnowfallOverlay";
+import { BannerSnowLedge } from "@/components/shop/BannerSnowLedge";
+import { ProductCard, SantaCapCorner } from "@/components/shop/ProductCard";
 import {
   getAdminConsoleDataFn,
   fetchAllAdminProductsFn,
@@ -158,6 +162,7 @@ const items = [
   ["payouts", Wallet, "Payouts"],
   ["coupons", Tag, "Coupons"],
   ["banners", Megaphone, "Banners & Ads"],
+  ["seasonal-effects", Snowflake, "Seasonal Effects"],
   ["flash-sale", Zap, "Flash Sale"],
 ] as const;
 type K = (typeof items)[number][0];
@@ -194,6 +199,10 @@ function Admin() {
   } = useStore.getState();
   const promoBanners = useStore((s) => s.promoBanners);
   const flashSale = useStore((s) => s.flashSale);
+  const snowEnabled = useStore((s) => s.snowEnabled);
+  const setSnowEnabled = useStore((s) => s.setSnowEnabled);
+  const christmasEnabled = useStore((s) => s.christmasEnabled);
+  const setChristmasEnabled = useStore((s) => s.setChristmasEnabled);
   const [flashDraft, setFlashDraft] = useState<FlashSaleConfig>(flashSale);
   const [flashProdSearch, setFlashProdSearch] = useState("");
   const previewTimer = useCountdown(flashDraft.endsAt);
@@ -385,6 +394,7 @@ function Admin() {
   const [waLogs, setWaLogs] = useState<WhatsappInquiryLogRecord[]>([]);
   const [waSearch, setWaSearch] = useState("");
   const [catBanners, setCatBanners] = useState<CategoryBannerRecord[]>([]);
+  const [expandSnowPreview, setExpandSnowPreview] = useState(false);
   const [editingCatBannerId, setEditingCatBannerId] = useState<string | null>(null);
   const [savingCatBanner, setSavingCatBanner] = useState(false);
   const [catBannerForm, setCatBannerForm] = useState({
@@ -4027,6 +4037,11 @@ function Admin() {
                         });
                         setSavingDispatch(false);
                         if (res && res.success) {
+                          try {
+                            const ch = new BroadcastChannel("gujju-orders-live");
+                            ch.postMessage({ type: "orders-updated", at: Date.now() });
+                            ch.close();
+                          } catch {}
                           setDbOrders((prev) =>
                             prev.map((o) =>
                               o.id === orderDispatch.orderId
@@ -6724,12 +6739,12 @@ function Admin() {
                 className="space-y-4 text-xs"
               >
                 <div className="rounded-2xl border border-gold/40 bg-[#faf6ef] p-3 text-[11px]">
-                  <b className="text-navy">Recommended Spotlight Banner Size:</b>{" "}
+                  <b className="text-navy">Recommended Mini Banner Size:</b>{" "}
                   <span className="font-mono font-semibold text-foreground">
-                    800 × 360 px (1/3-Width Card on Category Hero)
+                    1000 × 280 px (3.5:1 Wide Landscape — 65% Width × 280 px Height)
                   </span>
                   <p className="mt-0.5 text-muted-foreground">
-                    Displays as a sleek 1/3-width spotlight banner on the lower-right of the category hero. Adding 2+ banners for a category enables automatic rotation with arrow &amp; dot controls.
+                    Displays as a sleek layered mini banner on the lower-right of the category hero. Upload a 1000 × 280 px image for an exact fit; adding 2+ banners enables automatic rotation.
                   </p>
                 </div>
 
@@ -6777,7 +6792,7 @@ function Admin() {
                     <input
                       value={catBannerForm.image}
                       onChange={(e) => setCatBannerForm({ ...catBannerForm, image: e.target.value })}
-                      placeholder="https://... or upload 1380×280 image"
+                      placeholder="https://... or upload 1000×280 image"
                       className="w-full rounded-xl border border-border bg-background px-3.5 py-2 text-xs"
                     />
                   </label>
@@ -6986,11 +7001,220 @@ function Admin() {
                 </div>
               ) : (
                 <div className="py-12 text-center text-xs text-muted-foreground">
-                  No custom category banners added yet. Add one on the left (recommended 1380 × 280 px) to enable rotational banners on any category page.
+                  No custom category banners added yet. Add one on the left (recommended 1000 × 280 px) to enable rotational banners on any category page.
                 </div>
               )}
             </Panel>
           </div>
+        </div>
+      )}
+
+      {tab === "seasonal-effects" && (
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card px-5 py-4">
+            <div>
+              <h2 className="text-sm font-bold text-foreground">
+                Storefront Seasonal Animations
+              </h2>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                Enable or preview seasonal effects per theme card. Each season stays compact so multiple festivals &amp; seasons can live side by side.
+              </p>
+            </div>
+            <span className="rounded-full bg-muted px-3 py-1 text-[11px] font-semibold text-muted-foreground">
+              1 Active Theme Pack · Live Sync
+            </span>
+          </div>
+
+          <div className="grid gap-5 lg:grid-cols-2">
+            {/* Compact Winter & Christmas Card */}
+            <Panel
+              title="❄️ Winter & Christmas"
+              action={
+                <div className="flex items-center gap-2">
+                  <span
+                    className={cn(
+                      "rounded-full px-2.5 py-0.5 text-[11px] font-semibold",
+                      snowEnabled
+                        ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                        : "bg-muted text-muted-foreground",
+                    )}
+                  >
+                    {snowEnabled ? "Active" : "Off"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setExpandSnowPreview(true)}
+                    className="inline-flex items-center gap-1 rounded-full border border-border px-2.5 py-1 text-[11px] font-semibold text-foreground transition hover:border-gold"
+                  >
+                    <Eye className="h-3 w-3" />
+                    Expand
+                  </button>
+                </div>
+              }
+            >
+              <div className="space-y-4">
+                {/* Compact interactive preview window */}
+                <div className="relative h-48 overflow-hidden rounded-2xl border border-slate-700/60 bg-gradient-to-br from-[#07101f] via-[#0d1b33] to-[#132645] p-4 shadow-inner">
+                  <SnowfallOverlay enabled={snowEnabled} contained />
+                  <div className="relative z-10 flex h-full items-end justify-between gap-3">
+                    {/* Mini Banner with live snow ledge */}
+                    <div className="relative flex-1 overflow-visible rounded-[1.5rem] border border-amber-300/45 bg-gradient-to-r from-[#111c33] via-[#1a2b4d] to-[#0f172a] px-4 py-3.5 shadow-lg">
+                      <BannerSnowLedge enabled={snowEnabled} />
+                      <p className="text-[9px] font-semibold uppercase tracking-[0.18em] text-amber-300">
+                        Mini Banner
+                      </p>
+                      <p className="mt-0.5 text-xs font-bold text-white">
+                        Interactive Snow Ledge
+                      </p>
+                      <p className="mt-0.5 text-[10px] text-slate-300">
+                        Hover &amp; drag top border to roll snowball
+                      </p>
+                    </div>
+
+                    {/* Miniature Product Card with live Santa Cap */}
+                    <div className="relative w-24 shrink-0 rounded-xl border border-border/70 bg-white p-2 text-left shadow-md">
+                      {snowEnabled && christmasEnabled && (
+                        <SantaCapCorner className="-right-2 -top-4 h-9 w-10 sm:-right-2 sm:-top-5 sm:h-10 sm:w-11" />
+                      )}
+                      <div className="grid h-14 place-items-center rounded-lg bg-[#faf6ef] p-1">
+                        <img
+                          src={seedProducts[0] ? resolveImg(seedProducts[0].image) : ""}
+                          alt="Sample product"
+                          className="h-full w-full object-contain"
+                        />
+                      </div>
+                      <p className="mt-1.5 truncate text-[10px] font-semibold text-slate-900">
+                        {seedProducts[0]?.name ?? "Product"}
+                      </p>
+                      <p className="text-[10px] font-bold text-slate-700">
+                        {seedProducts[0] ? inr(seedProducts[0].price) : "₹1,999"}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Compact Controls */}
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const next = !snowEnabled;
+                      setSnowEnabled(next);
+                      toast.success(
+                        next
+                          ? "Winter Snowfall animation turned ON for public website"
+                          : "Winter Snowfall animation turned OFF",
+                      );
+                    }}
+                    className={cn(
+                      "rounded-full px-4 py-2 text-xs font-bold transition",
+                      snowEnabled
+                        ? "bg-emerald-600 text-white shadow-sm hover:bg-emerald-700"
+                          : "border border-border bg-background text-foreground hover:border-gold",
+                    )}
+                  >
+                    {snowEnabled ? "❄️ Snowfall: ON" : "❄️ Snowfall: OFF"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!snowEnabled}
+                    onClick={() => {
+                      const next = !christmasEnabled;
+                      setChristmasEnabled(next);
+                      toast.success(
+                        next
+                          ? "Christmas Santa Cap turned ON for all product cards"
+                          : "Christmas Santa Cap turned OFF",
+                      );
+                    }}
+                    className={cn(
+                      "rounded-full px-4 py-2 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-45",
+                      snowEnabled && christmasEnabled
+                        ? "bg-rose-600 text-white shadow-sm hover:bg-rose-700"
+                        : "border border-border bg-background text-foreground hover:border-gold",
+                    )}
+                  >
+                    {christmasEnabled ? "🎅 Christmas Caps: ON" : "🎅 Christmas Caps: OFF"}
+                  </button>
+                </div>
+
+                {/* Concise How It Works */}
+                <ul className="space-y-1 border-t border-border/70 pt-3 text-[11px] text-muted-foreground">
+                  <li>
+                    <strong className="text-foreground">Snowfall:</strong> Gentle depth-layered snow across all public pages.
+                  </li>
+                  <li>
+                    <strong className="text-foreground">Banner Ledge:</strong> Snow piles on category mini banners &amp; rolls into snowballs on hover.
+                  </li>
+                  <li>
+                    <strong className="text-foreground">Santa Caps:</strong> Velvet Santa cap on every product card&apos;s upper-right corner.
+                  </li>
+                </ul>
+              </div>
+            </Panel>
+
+            {/* Scalable Slot for Upcoming Seasons */}
+            <Panel title="✨ More Seasonal Themes">
+              <div className="flex h-full min-h-[300px] flex-col items-center justify-center rounded-2xl border border-dashed border-border/80 bg-muted/25 p-6 text-center">
+                <Sparkles className="h-8 w-8 text-gold" />
+                <p className="mt-3 text-sm font-semibold text-foreground">
+                  Ready for Upcoming Seasons
+                </p>
+                <p className="mt-1 max-w-sm text-xs leading-relaxed text-muted-foreground">
+                  Future seasonal packs (Diwali Diyas &amp; Sparkles, Holi Colors, Monsoon Rain, Summer Sale) will appear here as compact cards with their own live preview &amp; toggle.
+                </p>
+              </div>
+            </Panel>
+          </div>
+
+          {/* Optional Expanded Interactive Preview Modal */}
+          {expandSnowPreview && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+              <div className="relative w-full max-w-5xl rounded-3xl border border-border bg-card p-5 shadow-2xl sm:p-6">
+                <div className="mb-4 flex items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-base font-bold text-foreground">
+                      ❄️ Winter &amp; Christmas — Full Interactive Preview
+                    </h3>
+                    <p className="text-xs text-muted-foreground">
+                      Hover &amp; drag across the mini banner&apos;s top border to test the rolling snowball effect.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setExpandSnowPreview(false)}
+                    className="grid h-9 w-9 place-items-center rounded-full border border-border text-foreground transition hover:border-gold"
+                    aria-label="Close preview"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="relative overflow-hidden rounded-3xl border border-slate-700/60 bg-gradient-to-br from-[#07101f] via-[#0d1b33] to-[#132645] p-6 sm:p-8">
+                  <SnowfallOverlay enabled={snowEnabled} contained />
+                  <div className="relative z-10 grid items-center gap-8 lg:grid-cols-[1.45fr_250px]">
+                    <div className="relative pt-4">
+                      <div className="relative overflow-visible rounded-[2rem] border border-amber-300/45 bg-gradient-to-r from-[#111c33] via-[#1a2b4d] to-[#0f172a] p-6 shadow-2xl">
+                        <BannerSnowLedge enabled={snowEnabled} />
+                        <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-amber-300">
+                          Winter Collection Preview
+                        </p>
+                        <h4 className="mt-1 font-display text-2xl font-bold text-white">
+                          Category Mini Banner
+                        </h4>
+                        <p className="mt-1 max-w-md text-xs text-slate-300">
+                          Sweep your cursor left or right along the top border to gather snow into a rolling snowball.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="mx-auto w-full max-w-[250px] pt-4">
+                      {seedProducts[0] && <ProductCard product={seedProducts[0]} index={0} />}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

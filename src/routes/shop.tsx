@@ -6,6 +6,7 @@ import { categories as seedCategories, inr, products as defaultProducts, vendors
 import { resolveCategoryImg, resolveImg } from "@/lib/images";
 import { useStore } from "@/lib/store";
 import { ProductCard } from "@/components/shop/ProductCard";
+import { BannerSnowLedge } from "@/components/shop/BannerSnowLedge";
 import { Stars } from "@/components/shop/bits";
 import { Slider } from "@/components/ui/slider";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -41,7 +42,7 @@ export const Route = createFileRoute("/shop")({
   component: Shop,
 });
 
-const PAGE = 8;
+const PAGE = 16;
 
 function Shop() {
   const loadedProducts = Route.useLoaderData();
@@ -65,11 +66,12 @@ function Shop() {
   const [inStock, setInStock] = useState(false);
   const [sort, setSort] = useState(sortParam ?? "featured");
   const [layout, setLayout] = useState<"grid" | "list">("grid");
-  const [count, setCount] = useState(PAGE);
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const compare = useStore((s) => s.compare);
   const catalogCategories = useStore((s) => s.catalogCategories);
+  const snowEnabled = useStore((s) => s.snowEnabled);
   const [showCompare, setShowCompare] = useState(false);
   const [subCat, setSubCat] = useState<string | null>(null);
   const [catBanners, setCatBanners] = useState<CategoryBannerRecord[]>([]);
@@ -125,7 +127,7 @@ function Shop() {
   }, [cat]);
 
   useEffect(() => {
-    setCount(PAGE);
+    setPage(1);
   }, [cat, subCat, q, brands, vendorSel, minRating, inStock, price, sort]);
 
   useEffect(() => {
@@ -414,9 +416,11 @@ function Shop() {
               <div
                 onMouseEnter={() => setBannerPaused(true)}
                 onMouseLeave={() => setBannerPaused(false)}
-                className="relative mt-4 w-full shrink-0 overflow-hidden rounded-[2rem] border border-gold/40 bg-navy-gradient shadow-[0_24px_55px_rgba(0,0,0,0.45)] backdrop-blur-md lg:mt-0 lg:w-[65%] lg:translate-y-20"
+                className="relative mt-4 w-full shrink-0 rounded-[2rem] bg-[linear-gradient(135deg,rgba(231,190,150,0.75)_0%,rgba(255,244,228,0.92)_35%,rgba(200,142,90,0.55)_70%,rgba(231,190,150,0.8)_100%)] p-[1px] shadow-[0_22px_50px_-10px_rgba(10,18,36,0.55),0_0_18px_rgba(231,190,150,0.18)] lg:mt-0 lg:w-[65%] lg:translate-y-20"
               >
-                <div className="relative h-56 w-full overflow-hidden sm:h-70">
+                <BannerSnowLedge enabled={snowEnabled} />
+                <div className="relative overflow-hidden rounded-[calc(2rem-1px)] bg-navy-gradient ring-1 ring-inset ring-white/10 backdrop-blur-md">
+                  <div className="relative h-56 w-full overflow-hidden sm:h-70">
                   <AnimatePresence mode="wait">
                     <motion.img
                       key={activeCustomBanner.id}
@@ -492,6 +496,7 @@ function Shop() {
                       </div>
                     </>
                   )}
+                  </div>
                 </div>
               </div>
             )}
@@ -570,21 +575,87 @@ function Shop() {
                   layout === "grid" ? "grid-cols-2 md:grid-cols-3 xl:grid-cols-4" : "grid-cols-1",
                 )}
               >
-                {list.slice(0, count).map((p, i) => (
-                  <ProductCard key={p.id} product={p} index={i} layout={layout} />
-                ))}
+                {list
+                  .slice(
+                    (Math.min(page, Math.max(1, Math.ceil(list.length / PAGE))) - 1) * PAGE,
+                    Math.min(page, Math.max(1, Math.ceil(list.length / PAGE))) * PAGE,
+                  )
+                  .map((p, i) => (
+                    <ProductCard key={p.id} product={p} index={i} layout={layout} />
+                  ))}
               </div>
             )}
-            {!loading && count < list.length && (
-              <div className="mt-10 text-center">
-                <button
-                  onClick={() => setCount((c) => c + PAGE)}
-                  className="rounded-full border border-navy px-8 py-3 text-sm font-semibold transition hover:bg-navy hover:text-pearl"
-                >
-                  Load more ({list.length - count} left)
-                </button>
-              </div>
-            )}
+            {!loading && list.length > PAGE && (() => {
+              const totalPages = Math.ceil(list.length / PAGE);
+              const safePage = Math.min(page, totalPages);
+              const startIdx = (safePage - 1) * PAGE + 1;
+              const endIdx = Math.min(list.length, safePage * PAGE);
+              const goToPage = (next: number) => {
+                setPage(next);
+                window.scrollTo({ top: 320, behavior: "smooth" });
+              };
+              const pageNumbers: (number | "dots")[] = [];
+              for (let p = 1; p <= totalPages; p++) {
+                if (
+                  p === 1 ||
+                  p === totalPages ||
+                  (p >= safePage - 1 && p <= safePage + 1)
+                ) {
+                  pageNumbers.push(p);
+                } else if (pageNumbers[pageNumbers.length - 1] !== "dots") {
+                  pageNumbers.push("dots");
+                }
+              }
+              return (
+                <div className="mt-10 flex flex-col items-center justify-between gap-4 border-t border-border/70 pt-6 sm:flex-row">
+                  <p className="text-xs text-muted-foreground">
+                    Showing <b className="text-foreground">{startIdx}–{endIdx}</b> of{" "}
+                    <b className="text-foreground">{list.length}</b> products
+                  </p>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={safePage <= 1}
+                      onClick={() => goToPage(safePage - 1)}
+                      className="inline-flex h-9 items-center gap-1 rounded-full border border-border bg-card px-3.5 text-xs font-semibold text-foreground transition hover:border-gold disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <ChevronLeft className="h-3.5 w-3.5" />
+                      Prev
+                    </button>
+                    {pageNumbers.map((item, idx) =>
+                      item === "dots" ? (
+                        <span key={`dots-${idx}`} className="px-1.5 text-xs text-muted-foreground">
+                          …
+                        </span>
+                      ) : (
+                        <button
+                          key={item}
+                          type="button"
+                          onClick={() => goToPage(item)}
+                          className={cn(
+                            "grid h-9 min-w-[36px] place-items-center rounded-full px-2.5 text-xs font-semibold transition",
+                            item === safePage
+                              ? "bg-navy text-pearl shadow-sm"
+                              : "border border-border bg-card text-foreground hover:border-gold",
+                          )}
+                        >
+                          {item}
+                        </button>
+                      ),
+                    )}
+                    <button
+                      type="button"
+                      disabled={safePage >= totalPages}
+                      onClick={() => goToPage(safePage + 1)}
+                      className="inline-flex h-9 items-center gap-1 rounded-full border border-border bg-card px-3.5 text-xs font-semibold text-foreground transition hover:border-gold disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      Next
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>
 

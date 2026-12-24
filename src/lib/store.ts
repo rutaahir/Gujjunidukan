@@ -165,6 +165,13 @@ type State = {
   flashSale: FlashSaleConfig;
   updateFlashSale: (patch: Partial<FlashSaleConfig>) => void;
   resetFlashSale: () => void;
+  snowEnabled: boolean;
+  setSnowEnabled: (enabled: boolean) => void;
+  christmasEnabled: boolean;
+  setChristmasEnabled: (enabled: boolean) => void;
+  theme: "light" | "dark";
+  setTheme: (theme: "light" | "dark") => void;
+  toggleTheme: () => void;
   setCatalog: (products: Product[], vendors?: Vendor[]) => void;
   setCatalogCategories: (categories: CatalogCategory[]) => void;
   getProductById: (id: string) => Product | undefined;
@@ -374,6 +381,28 @@ export const useStore = create<State>()(
       updateFlashSale: (patch) =>
         set((s) => ({ flashSale: { ...s.flashSale, ...patch } })),
       resetFlashSale: () => set({ flashSale: defaultFlashSale }),
+      snowEnabled: true,
+      setSnowEnabled: (enabled) => {
+        set({ snowEnabled: enabled });
+        try {
+          const ch = new BroadcastChannel("gujju-snow-mode");
+          ch.postMessage({ snowEnabled: enabled });
+          ch.close();
+        } catch { }
+      },
+      christmasEnabled: true,
+      setChristmasEnabled: (enabled) => {
+        set({ christmasEnabled: enabled });
+        try {
+          const ch = new BroadcastChannel("gujju-snow-mode");
+          ch.postMessage({ christmasEnabled: enabled });
+          ch.close();
+        } catch { }
+      },
+      theme: "light",
+      setTheme: (theme) => set({ theme }),
+      toggleTheme: () =>
+        set((s) => ({ theme: s.theme === "dark" ? "light" : "dark" })),
       add: (id, qty = 1, variant, maxStock = 10) =>
         set((s) => {
           const cap = Math.max(1, Math.min(10, maxStock));
@@ -381,10 +410,10 @@ export const useStore = create<State>()(
           return {
             cart: ex
               ? s.cart.map((c) =>
-                  c.id === id && (c.variant ?? "") === (variant ?? "")
-                    ? { ...c, qty: Math.min(cap, c.qty + qty) }
-                    : c,
-                )
+                c.id === id && (c.variant ?? "") === (variant ?? "")
+                  ? { ...c, qty: Math.min(cap, c.qty + qty) }
+                  : c,
+              )
               : [...s.cart, variant ? { id, qty: Math.min(cap, qty), variant } : { id, qty: Math.min(cap, qty) }],
           };
         }),
@@ -404,9 +433,9 @@ export const useStore = create<State>()(
           const it = s.cart.find((c) => sameCartItem(c, id, variant));
           return it
             ? {
-                cart: s.cart.filter((c) => !sameCartItem(c, id, variant)),
-                saved: [...s.saved.filter((x) => !sameCartItem(x, id, variant)), it],
-              }
+              cart: s.cart.filter((c) => !sameCartItem(c, id, variant)),
+              saved: [...s.saved.filter((x) => !sameCartItem(x, id, variant)), it],
+            }
             : {};
         }),
       moveToCart: (id, variant) =>
@@ -414,9 +443,9 @@ export const useStore = create<State>()(
           const it = s.saved.find((c) => sameCartItem(c, id, variant));
           return it
             ? {
-                saved: s.saved.filter((c) => !sameCartItem(c, id, variant)),
-                cart: [...s.cart.filter((x) => !sameCartItem(x, id, variant)), it],
-              }
+              saved: s.saved.filter((c) => !sameCartItem(c, id, variant)),
+              cart: [...s.cart.filter((x) => !sameCartItem(x, id, variant)), it],
+            }
             : {};
         }),
       toggleWish: (id) => {

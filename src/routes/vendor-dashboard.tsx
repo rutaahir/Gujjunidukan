@@ -188,6 +188,9 @@ function VendorDash() {
   }>({ includeHomeBanner: false, categoryBannerMode: "none" });
   const [buyingBannerAddon, setBuyingBannerAddon] = useState(false);
   const [multiCatSelection, setMultiCatSelection] = useState<string[]>([]);
+  const [singleCatTarget, setSingleCatTarget] = useState<string>(
+    baseCategories[0]?.id ?? "fashion",
+  );
   const [multiCatDrafts, setMultiCatDrafts] = useState<
     Record<
       string,
@@ -655,7 +658,7 @@ function VendorDash() {
       if (pStatus && !pStatus.hasHomeBanner && pStatus.categoryBannerMode !== "none") {
         setVendorBannerForm((prev) =>
           prev.categoryId === "homepage"
-            ? { ...prev, categoryId: baseCategories[0]?.id ?? "fashion" }
+            ? { ...prev, categoryId: "__category_wise__" }
             : prev,
         );
       }
@@ -775,6 +778,11 @@ function VendorDash() {
         data: { itemId, status, ...(awbNumber ? { awbNumber } : {}) },
       });
       if (ok) {
+        try {
+          const ch = new BroadcastChannel("gujju-orders-live");
+          ch.postMessage({ type: "orders-updated", at: Date.now() });
+          ch.close();
+        } catch {}
         toast.success(`Order item status set to ${status}`);
         await loadDashboardData();
       }
@@ -2216,6 +2224,11 @@ function VendorDash() {
                           });
                           setSavingDispatch(false);
                           if (res && res.success) {
+                            try {
+                              const ch = new BroadcastChannel("gujju-orders-live");
+                              ch.postMessage({ type: "orders-updated", at: Date.now() });
+                              ch.close();
+                            } catch {}
                             setOrders((prev) =>
                               prev.map((o) =>
                                 o.id === orderDispatch.itemId || o.orderId === orderDispatch.orderId
@@ -2837,7 +2850,7 @@ function VendorDash() {
                                 } else if (res.status.categoryBannerMode !== "none") {
                                   setVendorBannerForm((prev) => ({
                                     ...prev,
-                                    categoryId: baseCategories[0]?.id ?? "fashion",
+                                    categoryId: "__category_wise__",
                                   }));
                                 }
                                 toast.success(
@@ -3082,7 +3095,7 @@ function VendorDash() {
                               } else if (res.status.categoryBannerMode !== "none") {
                                 setVendorBannerForm((prev) =>
                                   prev.categoryId === "homepage"
-                                    ? { ...prev, categoryId: baseCategories[0]?.id ?? "fashion" }
+                                    ? { ...prev, categoryId: "__category_wise__" }
                                     : prev,
                                 );
                               }
@@ -3167,9 +3180,10 @@ function VendorDash() {
                     }
 
                     setSavingVendorBanner(true);
+                    const resolvedTargetCategoryId = isHomeTarget ? "homepage" : singleCatTarget;
                     const res = await saveCategoryBannerFn({
                       data: {
-                        categoryId: vendorBannerForm.categoryId,
+                        categoryId: resolvedTargetCategoryId,
                         vendorId,
                         title: vendorBannerForm.title.trim(),
                         subtitle: vendorBannerForm.subtitle.trim(),
@@ -3216,23 +3230,46 @@ function VendorDash() {
                       Banner Placement Target *
                     </span>
                     <select
-                      value={vendorBannerForm.categoryId}
+                      value={
+                        vendorBannerForm.categoryId === "homepage" && planStatus.hasHomeBanner
+                          ? "homepage"
+                          : "__category_wise__"
+                      }
                       onChange={(e) =>
                         setVendorBannerForm({ ...vendorBannerForm, categoryId: e.target.value })
                       }
                       className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs outline-none focus:border-gold"
                     >
                       {planStatus.hasHomeBanner && (
-                        <option value="homepage">Homepage Promotional Banner</option>
+                        <option value="homepage">Home Banner</option>
                       )}
-                      {planStatus.categoryBannerMode !== "none" &&
-                        (catalogCategories.length ? catalogCategories : baseCategories).map((c) => (
-                          <option key={c.id} value={c.id}>
-                            Category: {c.name}
-                          </option>
-                        ))}
+                      {planStatus.categoryBannerMode !== "none" && (
+                        <option value="__category_wise__">Category-wise Banner</option>
+                      )}
                     </select>
                   </label>
+
+                  {planStatus.categoryBannerMode === "single" &&
+                    vendorBannerForm.categoryId !== "homepage" && (
+                      <label className="block">
+                        <span className="mb-1 block font-semibold text-muted-foreground">
+                          Select Category *
+                        </span>
+                        <select
+                          value={singleCatTarget}
+                          onChange={(e) => setSingleCatTarget(e.target.value)}
+                          className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs outline-none focus:border-gold"
+                        >
+                          {(catalogCategories.length ? catalogCategories : baseCategories).map(
+                            (c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.name}
+                              </option>
+                            ),
+                          )}
+                        </select>
+                      </label>
+                    )}
 
                   {planStatus.categoryBannerMode === "multiple" &&
                   vendorBannerForm.categoryId !== "homepage" ? (
@@ -3368,7 +3405,7 @@ function VendorDash() {
                                   <input
                                     value={draft.image}
                                     onChange={(e) => updateDraft({ image: e.target.value })}
-                                    placeholder={`Banner image URL for ${catName}...`}
+                                    placeholder={`Banner image URL for ${catName} (1000×280 px)...`}
                                     className="flex-1 rounded-xl border border-border bg-background px-3 py-1.5 text-xs outline-none focus:border-gold"
                                   />
                                   <label className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-border bg-background px-3 py-1.5 text-xs font-semibold hover:border-gold">
@@ -3465,7 +3502,9 @@ function VendorDash() {
                     <>
                       <label className="block">
                         <span className="mb-1 block font-semibold text-muted-foreground">
-                          Banner Image URL or Upload * (Recommended 1380 × 280 px)
+                          {vendorBannerForm.categoryId === "homepage"
+                            ? "Banner Image URL or Upload * (Recommended 1200 × 450 px — Homepage Promo Banner)"
+                            : "Banner Image URL or Upload * (Recommended 1000 × 280 px — Category Mini Banner)"}
                         </span>
                         <div className="flex gap-2">
                           <input

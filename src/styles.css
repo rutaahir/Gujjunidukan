@@ -133,6 +133,25 @@
 
 .dark {
   color-scheme: dark;
+  --background: oklch(0.14 0.025 262);
+  --foreground: oklch(0.95 0.01 85);
+  --card: oklch(0.19 0.03 262);
+  --card-foreground: oklch(0.95 0.01 85);
+  --popover: oklch(0.19 0.03 262);
+  --popover-foreground: oklch(0.95 0.01 85);
+  --primary: oklch(0.76 0.11 78);
+  --primary-foreground: oklch(0.16 0.045 266);
+  --secondary: oklch(0.24 0.035 262);
+  --secondary-foreground: oklch(0.94 0.01 85);
+  --muted: oklch(0.24 0.03 262);
+  --muted-foreground: oklch(0.72 0.02 262);
+  --accent: oklch(0.25 0.04 262);
+  --accent-foreground: oklch(0.95 0.01 85);
+  --border: oklch(0.29 0.035 262);
+  --input: oklch(0.27 0.035 262);
+  --ring: oklch(0.76 0.11 78);
+  --gold-deep: oklch(0.78 0.11 78);
+  --gradient-pearl: linear-gradient(180deg, oklch(0.19 0.03 262), oklch(0.14 0.025 262));
 }
 
 @layer base {

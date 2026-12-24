@@ -243,7 +243,7 @@ function CategoryRail() {
 
   return (
     <div className="relative z-10 w-full pt-20 md:pt-24">
-      <div className="relative overflow-hidden border-y border-[#c88e5a]/25 bg-gradient-to-r from-[#fcf8f2]/90 via-[#f9f1e4]/65 to-[#fcf8f2]/90">
+      <div className="relative overflow-hidden border-y border-[#c88e5a]/25 bg-gradient-to-r from-[#fcf8f2]/90 via-[#f9f1e4]/65 to-[#fcf8f2]/90 dark:border-border dark:from-card/95 dark:via-secondary/85 dark:to-card/95">
         {/* Animated top border shimmer flowing toward the trolley */}
         <div
           aria-hidden="true"
@@ -383,7 +383,7 @@ function CategoryRail() {
             )}
           </motion.div>
 
-          <span className="whitespace-nowrap text-[11px] font-semibold text-[#6d3b1c] transition-colors group-hover:text-[#3d2210] md:text-xs">
+          <span className="whitespace-nowrap text-[11px] font-semibold text-[#6d3b1c] transition-colors group-hover:text-[#3d2210] dark:text-gold-soft dark:group-hover:text-pearl md:text-xs">
             Your Cart
           </span>
         </button>
@@ -413,7 +413,7 @@ function CategoryRail() {
               search={{ cat: c.id }}
               className="group flex min-w-[90px] shrink-0 flex-col items-center gap-2 rounded-2xl px-2 py-1.5 transition-[color] duration-300 hover:-translate-y-1 md:min-w-[110px]"
             >
-              <span className="relative grid h-16 w-16 place-items-center overflow-hidden rounded-full bg-card shadow-sm ring-1 ring-border/60 transition duration-300 group-hover:-translate-y-0.5 group-hover:scale-105 group-hover:ring-[#c88e5a] group-hover:shadow-md">
+              <span className="relative grid h-16 w-16 place-items-center overflow-hidden rounded-full bg-[#fffcf7] shadow-sm ring-1 ring-border/60 transition duration-300 group-hover:-translate-y-0.5 group-hover:scale-105 group-hover:ring-[#c88e5a] group-hover:shadow-md dark:bg-[#f5efe6]">
                 <img
                   src={resolveCategoryImg(c.id, c.image)}
                   alt={c.name}
@@ -611,7 +611,6 @@ function Trending() {
 }
 
 function BestSellers() {
-  const rail = useRef<HTMLDivElement>(null);
   const pausedRef = useRef(false);
   const resumeTimerRef = useRef<number | null>(null);
   const catalogProducts = useStore((s) => s.catalogProducts);
@@ -620,9 +619,36 @@ function BestSellers() {
     .sort((a, b) => b.rating - a.rating)
     .slice(0, 12);
 
-  const scrollByPage = (dir: -1 | 1, manual = false) => {
-    const el = rail.current;
-    if (!el) return;
+  const [perPage, setPerPage] = useState(6);
+  const [page, setPage] = useState(0);
+  const [dir, setDir] = useState<1 | -1>(1);
+  const [isHovered, setIsHovered] = useState(false);
+
+  useEffect(() => {
+    const updatePerPage = () => {
+      const w = window.innerWidth;
+      if (w >= 1280) setPerPage(6);
+      else if (w >= 1024) setPerPage(4);
+      else if (w >= 640) setPerPage(3);
+      else setPerPage(2);
+    };
+    updatePerPage();
+    window.addEventListener("resize", updatePerPage);
+    return () => window.removeEventListener("resize", updatePerPage);
+  }, []);
+
+  const totalPages = Math.max(1, Math.ceil(list.length / perPage));
+  const safePage = page % totalPages;
+  const start = safePage * perPage;
+  const visible = list.slice(start, start + perPage);
+  // Pad from start if the last page has fewer than perPage items (when total > perPage)
+  const visibleFilled =
+    list.length > perPage && visible.length < perPage
+      ? [...visible, ...list.slice(0, perPage - visible.length)]
+      : visible;
+
+  const flipToPage = (nextDir: -1 | 1, manual = false) => {
+    if (totalPages <= 1) return;
     if (manual) {
       pausedRef.current = true;
       if (resumeTimerRef.current !== null) {
@@ -633,35 +659,21 @@ function BestSellers() {
         resumeTimerRef.current = null;
       }, 4500);
     }
-    const max = el.scrollWidth - el.clientWidth;
-    if (max <= 4) return;
-    if (dir < 0 && el.scrollLeft <= 4) {
-      el.scrollTo({ left: max, behavior: "smooth" });
-    } else if (dir > 0 && el.scrollLeft >= max - 4) {
-      el.scrollTo({ left: 0, behavior: "smooth" });
-    } else {
-      el.scrollBy({ left: dir * el.clientWidth, behavior: "smooth" });
-    }
+    setDir(nextDir);
+    setPage((prev) => (prev + nextDir + totalPages) % totalPages);
   };
 
   useEffect(() => {
-    if (list.length <= 1) return;
+    if (totalPages <= 1 || isHovered) return;
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       return;
     }
 
     const id = window.setInterval(() => {
       if (pausedRef.current) return;
-      const el = rail.current;
-      if (!el) return;
-      const max = el.scrollWidth - el.clientWidth;
-      if (max <= 4) return;
-      if (el.scrollLeft >= max - 4) {
-        el.scrollTo({ left: 0, behavior: "smooth" });
-      } else {
-        el.scrollBy({ left: el.clientWidth, behavior: "smooth" });
-      }
-    }, 3500);
+      setDir(1);
+      setPage((prev) => (prev + 1) % totalPages);
+    }, 5500);
 
     return () => {
       window.clearInterval(id);
@@ -669,18 +681,48 @@ function BestSellers() {
         window.clearTimeout(resumeTimerRef.current);
       }
     };
-  }, [list.length]);
+  }, [totalPages, isHovered]);
 
   return (
     <section className="mt-20 w-full px-4 md:mt-24 md:px-8">
-      <SectionTitle eyebrow="Best Sellers" title="Loved Beyond Measure" />
+      <SectionTitle
+        eyebrow="Best Sellers"
+        title="Loved Beyond Measure"
+        right={
+          totalPages > 1 ? (
+            <div className="flex items-center gap-1.5">
+              {Array.from({ length: totalPages }).map((_, idx) => (
+                <button
+                  key={idx}
+                  type="button"
+                  aria-label={`Best sellers page ${idx + 1}`}
+                  onClick={() => {
+                    setDir(idx >= safePage ? 1 : -1);
+                    setPage(idx);
+                  }}
+                  className={cn(
+                    "h-2 rounded-full transition-all duration-300",
+                    idx === safePage ? "w-6 bg-navy" : "w-2 bg-border hover:bg-gold",
+                  )}
+                />
+              ))}
+            </div>
+          ) : undefined
+        }
+      />
       <div
         className="relative"
         onMouseEnter={() => {
           pausedRef.current = true;
+          setIsHovered(true);
+        }}
+        onMouseMove={() => {
+          if (!pausedRef.current) pausedRef.current = true;
+          if (!isHovered) setIsHovered(true);
         }}
         onMouseLeave={() => {
           pausedRef.current = false;
+          setIsHovered(false);
         }}
         onTouchStart={() => {
           if (resumeTimerRef.current !== null) {
@@ -699,35 +741,91 @@ function BestSellers() {
           }, 3000);
         }}
       >
-        <button
-          type="button"
-          onClick={() => scrollByPage(-1, true)}
-          aria-label="Scroll left"
-          className="absolute -left-2 top-[34%] z-10 grid h-10 w-10 -translate-y-1/2 place-items-center rounded-full border border-border/80 bg-card/95 text-navy shadow-luxe backdrop-blur-md transition duration-200 hover:scale-110 hover:border-navy hover:bg-navy hover:text-pearl md:-left-4 md:top-1/2 md:h-11 md:w-11"
-        >
-          <ChevronLeft className="h-5 w-5" />
-        </button>
-        <div
-          ref={rail}
-          className="no-scrollbar flex snap-x snap-mandatory gap-3 overflow-x-auto scroll-smooth pb-2 touch-pan-x sm:gap-4 lg:gap-5"
-        >
-          {list.map((p, i) => (
-            <div
-              key={p.id}
-              className="w-[calc((100%-12px)/2)] shrink-0 snap-start sm:w-[calc((100%-32px)/3)] lg:w-[calc((100%-60px)/4)] xl:w-[calc((100%-100px)/6)]"
-            >
-              <ProductCard product={p} index={i} />
-            </div>
-          ))}
+        {totalPages > 1 && (
+          <button
+            type="button"
+            onClick={() => flipToPage(-1, true)}
+            aria-label="Previous best sellers"
+            className="absolute -left-2 top-[34%] z-10 grid h-10 w-10 -translate-y-1/2 place-items-center rounded-full border border-border/80 bg-card/95 text-navy shadow-luxe backdrop-blur-md transition duration-200 hover:scale-110 hover:border-navy hover:bg-navy hover:text-pearl md:-left-4 md:top-1/2 md:h-11 md:w-11"
+          >
+            <ChevronLeft className="h-5 w-5" />
+          </button>
+        )}
+
+        <div className="grid grid-cols-2 gap-3 pb-2 [perspective:1600px] sm:grid-cols-3 sm:gap-4 lg:grid-cols-4 lg:gap-5 xl:grid-cols-6">
+          {visibleFilled.map((p, slotIdx) => {
+            const cascadeDelay =
+              dir > 0
+                ? (visibleFilled.length - 1 - slotIdx) * 0.14
+                : slotIdx * 0.14;
+            return (
+              <div key={slotIdx} className="relative [perspective:1600px]">
+                <AnimatePresence initial={false} custom={dir}>
+                  <motion.div
+                    key={`${safePage}-${p.id}`}
+                    custom={dir}
+                    variants={{
+                      enter: (d: 1 | -1) => ({
+                        rotateY: d > 0 ? 180 : -180,
+                        opacity: 0,
+                        scale: 0.96,
+                      }),
+                      center: {
+                        rotateY: 0,
+                        opacity: [0, 0, 1, 1],
+                        scale: [0.96, 0.97, 1, 1],
+                        transition: {
+                          duration: 0.9,
+                          delay: cascadeDelay,
+                          ease: "easeInOut",
+                          opacity: { times: [0, 0.49, 0.51, 1], duration: 0.9, delay: cascadeDelay },
+                          scale: { times: [0, 0.49, 0.75, 1], duration: 0.9, delay: cascadeDelay },
+                        },
+                      },
+                      exit: (d: 1 | -1) => ({
+                        rotateY: d > 0 ? -180 : 180,
+                        opacity: [1, 1, 0, 0],
+                        scale: [1, 0.97, 0.96, 0.96],
+                        position: "absolute",
+                        inset: 0,
+                        zIndex: 0,
+                        transition: {
+                          duration: 0.9,
+                          delay: cascadeDelay,
+                          ease: "easeInOut",
+                          opacity: { times: [0, 0.49, 0.51, 1], duration: 0.9, delay: cascadeDelay },
+                          scale: { times: [0, 0.49, 0.75, 1], duration: 0.9, delay: cascadeDelay },
+                        },
+                      }),
+                    }}
+                    initial="enter"
+                    animate="center"
+                    exit="exit"
+                    style={{
+                      transformPerspective: 1600,
+                      backfaceVisibility: "hidden",
+                      WebkitBackfaceVisibility: "hidden",
+                    }}
+                    className="relative z-10 h-full"
+                  >
+                    <ProductCard product={p} index={slotIdx} />
+                  </motion.div>
+                </AnimatePresence>
+              </div>
+            );
+          })}
         </div>
-        <button
-          type="button"
-          onClick={() => scrollByPage(1, true)}
-          aria-label="Scroll right"
-          className="absolute -right-2 top-[34%] z-10 grid h-10 w-10 -translate-y-1/2 place-items-center rounded-full border border-border/80 bg-navy/95 text-pearl shadow-luxe backdrop-blur-md transition duration-200 hover:scale-110 hover:border-gold hover:bg-gold hover:text-navy md:-right-4 md:top-1/2 md:h-11 md:w-11"
-        >
-          <ChevronRight className="h-5 w-5" />
-        </button>
+
+        {totalPages > 1 && (
+          <button
+            type="button"
+            onClick={() => flipToPage(1, true)}
+            aria-label="Next best sellers"
+            className="absolute -right-2 top-[34%] z-10 grid h-10 w-10 -translate-y-1/2 place-items-center rounded-full border border-border/80 bg-navy/95 text-pearl shadow-luxe backdrop-blur-md transition duration-200 hover:scale-110 hover:border-gold hover:bg-gold hover:text-navy md:-right-4 md:top-1/2 md:h-11 md:w-11"
+          >
+            <ChevronRight className="h-5 w-5" />
+          </button>
+        )}
       </div>
     </section>
   );

@@ -14,6 +14,8 @@ import {
   X,
   Home,
   LayoutGrid,
+  Moon,
+  Sun,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { inr } from "@/lib/data";
@@ -40,6 +42,7 @@ export function Logo({ light = false }: { light?: boolean }) {
         className={cn(
           "flex items-center",
           light && "rounded-2xl bg-pearl/95 px-3 py-1.5 shadow-sm",
+          !light && "dark:rounded-2xl dark:bg-pearl/95 dark:px-2.5 dark:py-1",
         )}
       >
         <img
@@ -103,6 +106,8 @@ export function Header() {
 
   const catalogProducts = useStore((s) => s.catalogProducts);
   const catalogCategories = useStore((s) => s.catalogCategories);
+  const theme = useStore((s) => s.theme);
+  const toggleTheme = useStore((s) => s.toggleTheme);
   const matchedCategories = useMemo(() => {
     const term = q.trim().toLowerCase();
     return term
@@ -113,8 +118,8 @@ export function Header() {
     () =>
       q.trim()
         ? catalogProducts
-            .filter((p) => (p.name + p.brand + p.category).toLowerCase().includes(q.toLowerCase()))
-            .slice(0, 5)
+          .filter((p) => (p.name + p.brand + p.category).toLowerCase().includes(q.toLowerCase()))
+          .slice(0, 5)
         : [],
     [q, catalogProducts],
   );
@@ -129,8 +134,8 @@ export function Header() {
         className={cn(
           "fixed inset-x-0 top-0 z-50 transition-all duration-300",
           scrolled
-            ? "border-b border-[#c88e5a]/25 bg-[#fbf7f0]/95 shadow-[0_6px_24px_-10px_rgba(82,42,19,0.14)] backdrop-blur-xl"
-            : "border-b border-[#c88e5a]/15 bg-[#fbf7f0]/88 backdrop-blur-md",
+            ? "border-b border-[#c88e5a]/25 bg-[#fbf7f0]/95 shadow-[0_6px_24px_-10px_rgba(82,42,19,0.14)] backdrop-blur-xl dark:border-border dark:bg-card/95"
+            : "border-b border-[#c88e5a]/15 bg-[#fbf7f0]/88 backdrop-blur-md dark:border-border/80 dark:bg-background/90",
         )}
       >
         <div className="w-full px-4 md:px-6 xl:px-8">
@@ -142,7 +147,7 @@ export function Header() {
           >
             <button
               type="button"
-              className="grid h-10 w-10 place-items-center rounded-full text-[#522a13] transition hover:bg-[#f3e6d3]/60 xl:hidden"
+              className="grid h-10 w-10 place-items-center rounded-full text-[#522a13] transition hover:bg-[#f3e6d3]/60 dark:text-foreground dark:hover:bg-muted xl:hidden"
               onClick={() => setMobile(true)}
               aria-label="Menu"
             >
@@ -202,7 +207,7 @@ export function Header() {
                               <img
                                 src={resolveCategoryImg(c.id, c.image)}
                                 alt=""
-                                className="h-7 w-7 rounded-lg bg-pearl-gradient object-contain p-0.5 mix-blend-multiply"
+                                className="h-7 w-7 rounded-lg bg-[#faf6ef] object-contain p-0.5 mix-blend-multiply dark:bg-[#f4efe6]"
                               />
                               <span className="truncate font-medium">{c.name}</span>
                             </button>
@@ -252,7 +257,7 @@ export function Header() {
               <div className="relative hidden md:block">
                 <button
                   onClick={() => setLocOpen((o) => !o)}
-                  className="flex h-10 items-center gap-1.5 rounded-full border border-[#c88e5a]/25 bg-[#fffcf7]/92 px-3.5 text-xs font-semibold text-[#522a13] shadow-[0_2px_10px_-4px_rgba(82,42,19,0.08)] transition hover:border-[#c88e5a] hover:bg-[#faf2e6]/70"
+                  className="flex h-10 items-center gap-1.5 rounded-full border border-[#c88e5a]/25 bg-[#fffcf7]/92 px-3.5 text-xs font-semibold text-[#522a13] shadow-[0_2px_10px_-4px_rgba(82,42,19,0.08)] transition hover:border-[#c88e5a] hover:bg-[#faf2e6]/70 dark:border-border dark:bg-card dark:text-foreground dark:hover:bg-muted"
                 >
                   <MapPin className="h-3.5 w-3.5 text-[#b5733b]" />
                   <span>{location}</span>
@@ -289,11 +294,25 @@ export function Header() {
                 </AnimatePresence>
               </div>
 
+              <button
+                type="button"
+                onClick={toggleTheme}
+                aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+                title={theme === "dark" ? "Light mode" : "Dark mode"}
+                className="grid h-10 w-10 place-items-center rounded-full border border-[#c88e5a]/20 bg-[#fffcf7]/80 text-[#522a13] transition hover:border-[#c88e5a] hover:bg-[#faf2e6] hover:text-[#8b5428] dark:border-border dark:bg-card dark:text-gold-soft dark:hover:bg-muted"
+              >
+                {theme === "dark" ? (
+                  <Sun className="h-[18px] w-[18px]" />
+                ) : (
+                  <Moon className="h-[18px] w-[18px]" />
+                )}
+              </button>
+
               <Link
                 to="/account"
                 search={{ tab: "wishlist" }}
                 aria-label="Wishlist"
-                className="relative grid h-10 w-10 place-items-center rounded-full border border-transparent text-[#522a13] transition hover:border-[#c88e5a]/25 hover:bg-[#faf2e6]/75 hover:text-[#8b5428]"
+                className="relative grid h-10 w-10 place-items-center rounded-full border border-transparent text-[#522a13] transition hover:border-[#c88e5a]/25 hover:bg-[#faf2e6]/75 hover:text-[#8b5428] dark:text-foreground dark:hover:bg-muted"
               >
                 <Heart className="h-[18px] w-[18px]" />
                 {wishCount > 0 && <Badge n={wishCount} />}
@@ -302,7 +321,7 @@ export function Header() {
                 data-cart-target="desktop"
                 onClick={() => useStore.getState().setCartOpen(true)}
                 aria-label="Cart"
-                className="relative grid h-10 w-10 place-items-center rounded-full border border-transparent text-[#522a13] transition hover:border-[#c88e5a]/25 hover:bg-[#faf2e6]/75 hover:text-[#8b5428]"
+                className="relative grid h-10 w-10 place-items-center rounded-full border border-transparent text-[#522a13] transition hover:border-[#c88e5a]/25 hover:bg-[#faf2e6]/75 hover:text-[#8b5428] dark:text-foreground dark:hover:bg-muted"
               >
                 <ShoppingCart className="h-[18px] w-[18px]" />
                 {cartCount > 0 && <Badge n={cartCount} />}
@@ -412,7 +431,7 @@ export function Header() {
             >
               <div className="flex items-center justify-between">
                 <Logo />
-            <div className="flex-1 xl:hidden" />
+                <div className="flex-1 xl:hidden" />
                 <button onClick={() => setMobile(false)} aria-label="Close">
                   <X />
                 </button>
@@ -442,7 +461,7 @@ export function Header() {
                     <img
                       src={resolveCategoryImg(c.id, c.image)}
                       alt={c.name}
-                      className="mx-auto mb-2 h-14 w-14 rounded-xl bg-pearl-gradient object-contain p-1 mix-blend-multiply"
+                      className="mx-auto mb-2 h-14 w-14 rounded-xl bg-[#faf6ef] object-contain p-1 mix-blend-multiply dark:bg-[#f4efe6]"
                     />
                     {c.name}
                   </Link>

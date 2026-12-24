@@ -13,6 +13,11 @@ import {
   Plus,
   Trash2,
   CheckCircle,
+  Search,
+  Truck,
+  ExternalLink,
+  ShoppingBag,
+  Sparkles,
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -65,7 +70,7 @@ export const Route = createFileRoute("/account")({
   component: Account,
 });
 
-const statuses = ["Processing", "Shipped", "Out for delivery", "Delivered"] as const;
+const statuses = ["Processing", "Packed", "Shipped", "Out for delivery", "Delivered"] as const;
 
 function Account() {
   const { tab = "profile" } = Route.useSearch();
@@ -97,6 +102,16 @@ function Account() {
   const [addresses, setAddresses] = useState<AddressRecord[]>([]);
   const [loadingAddresses, setLoadingAddresses] = useState(false);
   const [showAddAddress, setShowAddAddress] = useState(false);
+  const [orderFilter, setOrderFilter] = useState<string>("all");
+  const [orderSearch, setOrderSearch] = useState("");
+  const [lastOrderSync, setLastOrderSync] = useState<string>("");
+  const [refreshingOrders, setRefreshingOrders] = useState(false);
+  const [userReviews, setUserReviews] = useState<
+    Record<string, { rating: number; comment: string; date: string }>
+  >({});
+  const [reviewDrafts, setReviewDrafts] = useState<
+    Record<string, { rating: number; comment: string }>
+  >({});
   const [newAddr, setNewAddr] = useState({
     recipientName: user?.fullName || "",
     phone: user?.phone || "",
@@ -116,11 +131,16 @@ function Account() {
         email: user.email,
         phone: user.phone || "",
       });
+      try {
+        const savedReviews = localStorage.getItem(`gujju-reviews-${user.id}`);
+        if (savedReviews) setUserReviews(JSON.parse(savedReviews));
+      } catch {}
       fetchAddresses(user.id);
-      const refreshOrders = () => {
+      const refreshOrders = (manual = false) => {
+        if (manual) setRefreshingOrders(true);
         getUserOrdersFn({ data: user.id })
           .then((list) => {
-            if (Array.isArray(list) && list.length > 0) {
+            if (Array.isArray(list)) {
               setDbOrders(
                 list.map((o) => ({
                   id: o.id,
@@ -138,9 +158,19 @@ function Account() {
                   trackingUrl: o.trackingUrl ?? null,
                 })),
               );
+              setLastOrderSync(
+                new Date().toLocaleTimeString("en-IN", {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                  second: "2-digit",
+                }),
+              );
             }
           })
-          .catch(() => {});
+          .catch(() => {})
+          .finally(() => {
+            if (manual) setRefreshingOrders(false);
+          });
       };
       refreshOrders();
       getUserWishlistFn({ data: user.id })
@@ -152,10 +182,34 @@ function Account() {
           }
         })
         .catch(() => {});
+
+      const onFocus = () => refreshOrders();
+      const onVis = () => {
+        if (document.visibilityState === "visible") refreshOrders();
+      };
+      window.addEventListener("focus", onFocus);
+      document.addEventListener("visibilitychange", onVis);
+      let ch: BroadcastChannel | null = null;
+      try {
+        ch = new BroadcastChannel("gujju-orders-live");
+        ch.onmessage = () => refreshOrders();
+      } catch {}
+      const timer = window.setInterval(() => {
+        if (document.visibilityState === "visible") {
+          refreshOrders();
+        }
+      }, 5000);
+      return () => {
+        window.removeEventListener("focus", onFocus);
+        document.removeEventListener("visibilitychange", onVis);
+        window.clearInterval(timer);
+        ch?.close();
+      };
     } else {
       setProfile({ name: "", email: "", phone: "" });
       setAddresses([]);
       setDbOrders([]);
+      return undefined;
     }
   }, [user]);
 
@@ -315,30 +369,31 @@ function Account() {
   }
 
   return (
-    <div className="mx-auto max-w-[1300px] px-4 pt-36 md:px-10 md:pt-44">
+    <div className="mx-auto max-w-[1360px] px-4 pb-12 pt-28 sm:px-6 md:px-8 md:pt-32">
       {/* Account Hero Banner */}
-      <div className="flex flex-wrap items-center gap-5 rounded-[2rem] bg-navy-gradient p-8 text-pearl">
-        <div className="grid h-20 w-20 place-items-center rounded-full bg-gold-gradient font-display text-3xl text-navy">
+      <div className="flex flex-wrap items-center gap-4 rounded-3xl bg-navy-gradient p-5 text-pearl sm:p-6">
+        <div className="grid h-14 w-14 shrink-0 place-items-center rounded-full bg-gold-gradient font-display text-2xl text-navy sm:h-16 sm:w-16 sm:text-3xl">
           {profile.name[0]?.toUpperCase() || "N"}
         </div>
         <div>
-          <p className="text-xs uppercase tracking-widest text-gold-soft">
-            Gujju ni Dukan Member {user?.role ? `(${user.role})` : ""}
+          <p className="text-[10px] uppercase tracking-widest text-gold-soft">
+            Gujju ni Dukan Member
           </p>
-          <h1 className="font-display text-4xl">
+          <h1 className="font-display text-2xl sm:text-3xl">
             Hello, {profile.name ? profile.name.split(" ")[0] : "Customer"}
           </h1>
           <p className="text-xs text-pearl/70">{profile.email}</p>
         </div>
-        <div className="ml-auto flex items-center gap-6">
-          <div className="hidden gap-8 md:flex">
+        <div className="ml-auto flex items-center gap-5 sm:gap-6">
+          <div className="flex gap-5 sm:gap-7">
             {[
               [orders.length, "Orders"],
               [wishlist.length, "Wishlist"],
+              [addresses.length, "Addresses"],
             ].map(([n, l]) => (
-              <div key={l} className="text-center">
-                <p className="font-display text-3xl text-gold-soft">{n}</p>
-                <p className="text-xs text-pearl/60">{l}</p>
+              <div key={String(l)} className="text-center">
+                <p className="font-display text-xl sm:text-2xl text-gold-soft">{n}</p>
+                <p className="text-[11px] text-pearl/60">{l}</p>
               </div>
             ))}
           </div>
@@ -361,14 +416,14 @@ function Account() {
         </div>
       </div>
 
-      <div className="mt-8 grid gap-8 lg:grid-cols-[240px_1fr]">
+      <div className="mt-6 grid gap-6 lg:grid-cols-[210px_1fr]">
         <nav className="no-scrollbar flex gap-1 overflow-x-auto lg:flex-col">
           {tabs.map(([k, I, l]) => (
             <button
               key={k}
               onClick={() => navigate({ search: { tab: k } })}
               className={cn(
-                "relative flex shrink-0 items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium",
+                "relative flex shrink-0 items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-sm font-medium",
                 tab === k ? "text-pearl" : "hover:bg-muted",
               )}
             >
@@ -389,173 +444,412 @@ function Account() {
             className="min-h-[400px]"
           >
             {tab === "profile" && (
-              <form
-                onSubmit={handleProfileSubmit}
-                className="max-w-xl space-y-4 rounded-3xl border border-border bg-card p-8 shadow-sm"
-              >
-                <div className="flex items-center justify-between">
-                  <h2 className="font-display text-2xl">Profile Settings</h2>
-                  <span className="rounded-full bg-gold/15 px-3 py-1 text-xs font-semibold text-gold-deep">
-                    MySQL Verified
-                  </span>
-                </div>
-                <p className="text-xs text-muted-foreground">
-                  Update your contact details and shipping identities stored in the MySQL database.
-                </p>
-                {(["name", "email", "phone"] as const).map((k) => (
-                  <label key={k} className="block text-sm">
-                    <span className="mb-1 block capitalize text-muted-foreground">{k}</span>
-                    <input
-                      disabled={k === "email"}
-                      value={profile[k]}
-                      onChange={(e) => setProfile({ ...profile, [k]: e.target.value })}
-                      className="w-full rounded-xl border border-border bg-background px-4 py-3 disabled:opacity-60 disabled:cursor-not-allowed"
-                    />
-                  </label>
-                ))}
-                <button
-                  type="submit"
-                  disabled={isUpdatingProfile}
-                  className="rounded-full bg-navy px-6 py-3 text-sm font-semibold text-pearl shadow-sm hover:bg-navy/90 disabled:opacity-50"
+              <div className="grid gap-6 lg:grid-cols-[1.2fr_0.8fr]">
+                <form
+                  onSubmit={handleProfileSubmit}
+                  className="space-y-4 rounded-3xl border border-border bg-card p-6 sm:p-8 shadow-sm"
                 >
-                  {isUpdatingProfile ? "Saving changes..." : "Save changes"}
-                </button>
-              </form>
+                  <div className="flex items-center justify-between">
+                    <h2 className="font-display text-2xl">Profile Settings</h2>
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-3 py-1 text-xs font-semibold text-emerald-700">
+                      <CheckCircle className="h-3.5 w-3.5" />
+                      Verified Account
+                    </span>
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    Keep your contact details up to date for order updates and faster delivery.
+                  </p>
+                  {(["name", "email", "phone"] as const).map((k) => (
+                    <label key={k} className="block text-sm">
+                      <span className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                        {k}
+                      </span>
+                      <input
+                        disabled={k === "email"}
+                        value={profile[k]}
+                        onChange={(e) => setProfile({ ...profile, [k]: e.target.value })}
+                        className="w-full rounded-xl border border-border bg-background px-4 py-3 text-sm outline-none transition focus:border-gold disabled:cursor-not-allowed disabled:opacity-60"
+                      />
+                    </label>
+                  ))}
+                  <button
+                    type="submit"
+                    disabled={isUpdatingProfile}
+                    className="rounded-full bg-navy px-6 py-3 text-sm font-semibold text-pearl shadow-sm transition hover:bg-navy/90 disabled:opacity-50"
+                  >
+                    {isUpdatingProfile ? "Saving changes..." : "Save changes"}
+                  </button>
+                </form>
+
+                <div className="space-y-4">
+                  <div className="rounded-3xl border border-border bg-card p-6 shadow-sm">
+                    <h3 className="font-display text-xl">Account Overview</h3>
+                    <div className="mt-4 grid grid-cols-2 gap-3 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => navigate({ search: { tab: "orders" } })}
+                        className="rounded-2xl border border-border bg-background/60 p-4 text-left transition hover:border-gold"
+                      >
+                        <Package className="h-4 w-4 text-gold-deep" />
+                        <p className="mt-2 font-display text-2xl text-foreground">{orders.length}</p>
+                        <p className="text-muted-foreground">Total Orders</p>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => navigate({ search: { tab: "wishlist" } })}
+                        className="rounded-2xl border border-border bg-background/60 p-4 text-left transition hover:border-gold"
+                      >
+                        <Heart className="h-4 w-4 text-gold-deep" />
+                        <p className="mt-2 font-display text-2xl text-foreground">
+                          {wishlist.length}
+                        </p>
+                        <p className="text-muted-foreground">Saved Wishlist</p>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => navigate({ search: { tab: "addresses" } })}
+                        className="rounded-2xl border border-border bg-background/60 p-4 text-left transition hover:border-gold"
+                      >
+                        <MapPin className="h-4 w-4 text-gold-deep" />
+                        <p className="mt-2 font-display text-2xl text-foreground">
+                          {addresses.length}
+                        </p>
+                        <p className="text-muted-foreground">Saved Addresses</p>
+                      </button>
+                      <Link
+                        to="/shop"
+                        className="rounded-2xl border border-gold/40 bg-[#faf6ef] p-4 text-left transition hover:border-gold"
+                      >
+                        <ShoppingBag className="h-4 w-4 text-navy" />
+                        <p className="mt-2 font-display text-lg text-navy">Shop Now</p>
+                        <p className="text-muted-foreground">Browse catalog →</p>
+                      </Link>
+                    </div>
+                  </div>
+
+                  {addresses.length > 0 && (
+                    <div className="rounded-3xl border border-border bg-card p-6 shadow-sm text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold uppercase tracking-wider text-muted-foreground">
+                          Primary Delivery Address
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => navigate({ search: { tab: "addresses" } })}
+                          className="font-semibold text-navy underline"
+                        >
+                          Manage
+                        </button>
+                      </div>
+                      {(() => {
+                        const def = addresses.find((a) => a.isDefault) ?? addresses[0]!;
+                        return (
+                          <div className="mt-2.5 space-y-0.5">
+                            <p className="font-semibold text-foreground">{def.recipientName}</p>
+                            <p className="text-muted-foreground">
+                              {def.streetAddress}, {def.city}, {def.state} - {def.postalCode}
+                            </p>
+                            <p className="text-muted-foreground">{def.phone}</p>
+                          </div>
+                        );
+                      })()}
+                    </div>
+                  )}
+                </div>
+              </div>
             )}
 
             {tab === "orders" && (
-              <div className="space-y-4">
-                {orders.length ? (
-                  orders.map((o) => {
-                    const idx = statuses.indexOf(o.status);
+              <div className="space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-border bg-card p-3.5 shadow-sm">
+                  <div className="relative min-w-[200px] flex-1 max-w-xs">
+                    <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                    <input
+                      value={orderSearch}
+                      onChange={(e) => setOrderSearch(e.target.value)}
+                      placeholder="Search by Order ID..."
+                      className="w-full rounded-xl border border-border bg-background py-1.5 pl-8 pr-3 text-xs outline-none focus:border-gold"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-700">
+                      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+                      Live{lastOrderSync ? ` · ${lastOrderSync}` : ""}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={refreshingOrders}
+                      onClick={() => {
+                        if (!user) return;
+                        setRefreshingOrders(true);
+                        getUserOrdersFn({ data: user.id })
+                          .then((list) => {
+                            if (Array.isArray(list)) {
+                              setDbOrders(
+                                list.map((o) => ({
+                                  id: o.id,
+                                  date: o.date,
+                                  items: o.items.map((it) => ({
+                                    id: it.id,
+                                    qty: it.qty,
+                                    ...(it.variant ? { variant: it.variant } : {}),
+                                  })),
+                                  total: o.total,
+                                  status: o.status as AccountOrder["status"],
+                                  address: o.address,
+                                  courierName: o.courierName ?? null,
+                                  trackingNumber: o.trackingNumber ?? null,
+                                  trackingUrl: o.trackingUrl ?? null,
+                                })),
+                              );
+                              setLastOrderSync(
+                                new Date().toLocaleTimeString("en-IN", {
+                                  hour: "2-digit",
+                                  minute: "2-digit",
+                                  second: "2-digit",
+                                }),
+                              );
+                            }
+                          })
+                          .catch(() => {})
+                          .finally(() => setRefreshingOrders(false));
+                      }}
+                      className="rounded-full border border-border px-3 py-1 text-[11px] font-semibold text-navy transition hover:border-gold disabled:opacity-50"
+                    >
+                      {refreshingOrders ? "Syncing..." : "Refresh"}
+                    </button>
+                  </div>
+                  <div className="flex w-full flex-wrap gap-1.5 text-[11px]">
+                    {["all", ...statuses, "Cancelled"].map((st) => (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => setOrderFilter(st)}
+                        className={cn(
+                          "rounded-full border px-2.5 py-1 font-semibold transition",
+                          orderFilter === st
+                            ? "border-navy bg-navy text-pearl"
+                            : "border-border bg-background text-foreground hover:border-gold",
+                        )}
+                      >
+                        {st === "all" ? `All (${orders.length})` : st}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {(() => {
+                  const filteredOrders = orders.filter((o) => {
+                    if (orderFilter !== "all" && o.status !== orderFilter) return false;
+                    const q = orderSearch.trim().toLowerCase();
+                    if (!q) return true;
                     return (
-                      <div key={o.id} className="rounded-3xl border border-border bg-card p-6 shadow-sm">
-                        <div className="flex flex-wrap justify-between gap-2">
-                          <div>
-                            <p className="font-semibold text-foreground">{o.id}</p>
-                            <p className="text-xs text-muted-foreground">
-                              {o.date} · {o.address}
-                            </p>
-                          </div>
-                          <div className="flex items-center gap-3">
-                            <p className="font-bold text-foreground">{inr(o.total)}</p>
-                            {o.status === "Processing" && user && (
-                              <button
-                                onClick={async () => {
-                                  const res = await cancelOrderFn({
-                                    data: { orderId: o.id, userId: user.id },
-                                  });
-                                  if (res.success) {
-                                    toast.success(`Order ${o.id} cancelled and stock restored`);
-                                    setDbOrders((prev) => prev.filter((x) => x.id !== o.id));
-                                    getUserWishlistFn({ data: user.id })
-        .then((ids) => {
-          if (Array.isArray(ids) && ids.length > 0) {
-            const current = useStore.getState().wishlist;
-            const merged = [...new Set([...ids, ...current])];
-            useStore.setState({ wishlist: merged });
-          }
-        })
-        .catch(() => {});
-    } else {
-                                    toast.error(res.error || "Could not cancel order in MySQL");
-                                  }
-                                }}
-                                className="rounded-full border border-sale/40 px-3 py-1 text-xs font-semibold text-sale hover:bg-sale/10"
-                              >
-                                Cancel
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                        <div className="mt-4 flex gap-3">
-                          {o.items.map((i, idx) => {
-                            const p = findProduct(i.id);
-                            return p ? (
-                              <img
-                                key={`${i.id}::${i.variant ?? idx}`}
-                                src={resolveImg(p.image)}
-                                alt={p.name}
-                                className="h-14 w-14 rounded-xl bg-muted object-contain"
-                              />
-                            ) : null;
-                          })}
-                        </div>
-                        {o.status === ("Cancelled" as string) ? (
-                          <div className="mt-4 inline-flex items-center rounded-full bg-sale/15 px-3 py-1 text-xs font-semibold text-sale">
-                            Order Cancelled
-                          </div>
-                        ) : (
-                          <>
-                            <div className="mt-6 grid grid-cols-4 gap-2">
-                              {statuses.map((s, i) => (
-                                <div key={s}>
-                                  <motion.div
-                                    initial={{ scaleX: 0 }}
-                                    animate={{ scaleX: i <= idx ? 1 : 0 }}
-                                    transition={{ delay: i * 0.2 }}
-                                    style={{ originX: 0 }}
-                                    className="h-1.5 rounded-full bg-gold"
-                                  />
-                                  <div className="-mt-1.5 h-1.5 rounded-full bg-muted" />
-                                  <p
-                                    className={cn(
-                                      "mt-2 text-xs",
-                                      i <= idx ? "font-semibold text-foreground" : "text-muted-foreground",
-                                    )}
-                                  >
-                                    {s}
+                      o.id.toLowerCase().includes(q) ||
+                      o.address.toLowerCase().includes(q)
+                    );
+                  });
+
+                  if (filteredOrders.length === 0) {
+                    return (
+                      <Empty
+                        text={
+                          orders.length
+                            ? "No orders match your filter"
+                            : "You haven't placed any orders yet"
+                        }
+                      />
+                    );
+                  }
+
+                  return (
+                    <div className="grid gap-4 md:grid-cols-2">
+                      {filteredOrders.map((o) => {
+                        const idx = statuses.indexOf(o.status as (typeof statuses)[number]);
+                        return (
+                          <div
+                            key={o.id}
+                            className="flex flex-col justify-between rounded-2xl border border-border bg-card p-4 shadow-sm"
+                          >
+                            <div>
+                              <div className="flex flex-wrap items-start justify-between gap-2 border-b border-border/70 pb-2.5">
+                                <div className="min-w-0">
+                                  <p className="font-mono text-xs font-bold text-foreground">
+                                    {o.id}
+                                  </p>
+                                  <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+                                    {o.date} · {o.address}
                                   </p>
                                 </div>
-                              ))}
-                            </div>
-                            {(o.courierName || o.trackingNumber || o.trackingUrl) && (
-                              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-gold/30 bg-[#faf6ef] px-4 py-3 text-xs">
-                                <div className="space-y-0.5">
-                                  {o.courierName && (
-                                    <p className="font-semibold text-navy">
-                                      Courier: {o.courierName}
-                                    </p>
-                                  )}
-                                  {o.trackingNumber && (
-                                    <p className="text-muted-foreground">
-                                      Tracking / Order No:{" "}
-                                      <span className="font-mono font-semibold text-foreground">
-                                        {o.trackingNumber}
-                                      </span>
-                                    </p>
+                                <div className="flex items-center gap-2">
+                                  <span
+                                    className={cn(
+                                      "rounded-full px-2.5 py-0.5 text-[10px] font-bold",
+                                      o.status === "Delivered"
+                                        ? "bg-emerald-500/15 text-emerald-700"
+                                        : o.status === ("Cancelled" as string)
+                                          ? "bg-sale/15 text-sale"
+                                          : "bg-gold/20 text-gold-deep",
+                                    )}
+                                  >
+                                    {o.status}
+                                  </span>
+                                  <p className="font-display text-base font-bold text-navy">
+                                    {inr(o.total)}
+                                  </p>
+                                  {o.status === "Processing" && user && (
+                                    <button
+                                      onClick={async () => {
+                                        const res = await cancelOrderFn({
+                                          data: { orderId: o.id, userId: user.id },
+                                        });
+                                        if (res.success) {
+                                          toast.success(
+                                            `Order ${o.id} cancelled and stock restored`,
+                                          );
+                                          setDbOrders((prev) => prev.filter((x) => x.id !== o.id));
+                                        } else {
+                                          toast.error(res.error || "Could not cancel order");
+                                        }
+                                      }}
+                                      className="rounded-full border border-sale/40 px-2.5 py-0.5 text-[10px] font-semibold text-sale hover:bg-sale/10"
+                                    >
+                                      Cancel
+                                    </button>
                                   )}
                                 </div>
-                                {o.trackingUrl && (
-                                  <a
-                                    href={o.trackingUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex items-center gap-1.5 rounded-full bg-navy px-4 py-2 text-xs font-semibold text-pearl transition hover:bg-navy-soft"
-                                  >
-                                    Track Shipment →
-                                  </a>
+                              </div>
+
+                              <div className="mt-3 space-y-2">
+                                {o.items.map((i, itemIdx) => {
+                                  const p = findProduct(i.id);
+                                  return (
+                                    <Link
+                                      key={`${i.id}::${i.variant ?? itemIdx}`}
+                                      to="/product/$id"
+                                      params={{ id: i.id }}
+                                      className="flex items-center gap-2.5 rounded-xl border border-border/80 bg-background/60 p-2 transition hover:border-gold"
+                                    >
+                                      {p?.image ? (
+                                        <img
+                                          src={resolveImg(p.image)}
+                                          alt={p.name}
+                                          className="h-10 w-10 shrink-0 rounded-lg bg-muted object-contain"
+                                        />
+                                      ) : (
+                                        <div className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-muted">
+                                          <Package className="h-4 w-4 text-muted-foreground" />
+                                        </div>
+                                      )}
+                                      <div className="min-w-0 text-xs">
+                                        <p className="truncate font-semibold text-foreground">
+                                          {p?.name || `Product #${i.id}`}
+                                        </p>
+                                        <p className="text-[11px] text-muted-foreground">
+                                          Qty: <b>{i.qty}</b>
+                                          {i.variant ? ` · ${i.variant}` : ""}
+                                        </p>
+                                      </div>
+                                    </Link>
+                                  );
+                                })}
+                              </div>
+                            </div>
+
+                            {o.status === ("Cancelled" as string) ? (
+                              <div className="mt-3 inline-flex w-fit items-center rounded-full bg-sale/15 px-2.5 py-1 text-[11px] font-semibold text-sale">
+                                Order Cancelled
+                              </div>
+                            ) : (
+                              <div className="mt-3.5">
+                                <div className="grid grid-cols-5 gap-1.5">
+                                  {statuses.map((s, stepIdx) => (
+                                    <div key={s}>
+                                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                                        <motion.div
+                                          initial={{ scaleX: 0 }}
+                                          animate={{ scaleX: stepIdx <= idx ? 1 : 0 }}
+                                          transition={{ duration: 0.35, delay: stepIdx * 0.08 }}
+                                          style={{ originX: 0 }}
+                                          className="h-full w-full rounded-full bg-gold-gradient"
+                                        />
+                                      </div>
+                                      <p
+                                        className={cn(
+                                          "mt-1 truncate text-[10px]",
+                                          stepIdx <= idx
+                                            ? "font-semibold text-foreground"
+                                            : "text-muted-foreground",
+                                        )}
+                                      >
+                                        {s}
+                                      </p>
+                                    </div>
+                                  ))}
+                                </div>
+                                {(o.courierName || o.trackingNumber || o.trackingUrl) && (
+                                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gold/30 bg-[#faf6ef] px-3 py-2 text-[11px]">
+                                    <div className="flex items-center gap-2">
+                                      <Truck className="h-3.5 w-3.5 shrink-0 text-navy" />
+                                      <div>
+                                        {o.courierName && (
+                                          <p className="font-semibold text-navy">
+                                            {o.courierName}
+                                          </p>
+                                        )}
+                                        {o.trackingNumber && (
+                                          <p className="font-mono text-[10px] text-muted-foreground">
+                                            {o.trackingNumber}
+                                          </p>
+                                        )}
+                                      </div>
+                                    </div>
+                                    {o.trackingUrl && (
+                                      <a
+                                        href={o.trackingUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="inline-flex items-center gap-1 rounded-full bg-navy px-3 py-1 text-[10px] font-semibold text-pearl transition hover:bg-navy-soft"
+                                      >
+                                        Track
+                                        <ExternalLink className="h-3 w-3" />
+                                      </a>
+                                    )}
+                                  </div>
                                 )}
                               </div>
                             )}
-                          </>
-                        )}
-                      </div>
-                    );
-                  })
-                ) : (
-                  <Empty text="You haven't placed any orders yet" />
-                )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
               </div>
             )}
 
             {tab === "wishlist" &&
               (wishlist.length ? (
-                <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
-                  {wishlist.map((id, i) => {
-                    const p = findProduct(id);
-                    return p ? <ProductCard key={id} product={p} index={i} /> : null;
-                  })}
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-border bg-card p-5 shadow-sm">
+                    <div>
+                      <h2 className="font-display text-2xl">My Wishlist ({wishlist.length})</h2>
+                      <p className="text-xs text-muted-foreground">
+                        Saved items ready to add to your bag anytime.
+                      </p>
+                    </div>
+                    <Link
+                      to="/shop"
+                      className="rounded-full border border-border px-4 py-2 text-xs font-semibold text-navy transition hover:border-gold"
+                    >
+                      Explore More →
+                    </Link>
+                  </div>
+                  <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
+                    {wishlist.map((id, i) => {
+                      const p = findProduct(id);
+                      return p ? <ProductCard key={id} product={p} index={i} /> : null;
+                    })}
+                  </div>
                 </div>
               ) : (
                 <Empty text="Your wishlist is empty" />
@@ -567,7 +861,7 @@ function Account() {
                   <div>
                     <h2 className="font-display text-2xl">Saved Addresses</h2>
                     <p className="text-xs text-muted-foreground">
-                      Stored in MySQL `user_addresses` table.
+                      Manage your delivery addresses for faster checkout.
                     </p>
                   </div>
                   <button
@@ -724,101 +1018,319 @@ function Account() {
                     ))}
                   </div>
                 ) : (
-                  <Empty text="No addresses saved in MySQL yet" />
+                  <Empty text="No addresses saved yet" />
                 )}
               </div>
             )}
 
-            {tab === "reviews" && (
-              <div className="space-y-3">
-                {[
-                  ["maison-tote", 5, "Absolutely gorgeous leather. Verified purchase from Aurora Luxe."],
-                  ["glow-rouge", 4, "Lovely shade, lasts all day. Highly recommended."],
-                ].map(([id, r, t]) => {
-                  const p = findProduct(id as string);
-                  return (
-                    <div
-                      key={id as string}
-                      className="flex gap-4 rounded-2xl border border-border bg-card p-5"
-                    >
-                      <img
-                        src={resolveImg(p?.image)}
-                        alt=""
-                        className="h-14 w-14 rounded-xl bg-muted object-contain"
-                      />
-                      <div>
-                        <p className="font-semibold">{p?.name}</p>
-                        <p className="text-gold">{"★".repeat(r as number)}</p>
-                        <p className="text-sm text-muted-foreground">{t as string}</p>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+            {tab === "reviews" && (() => {
+              const orderedProductIds = Array.from(
+                new Set(
+                  orders
+                    .filter((o) => o.status !== ("Cancelled" as string))
+                    .flatMap((o) => o.items.map((i) => i.id)),
+                ),
+              );
+              const reviewableProducts = orderedProductIds
+                .map((id) => ({ id, product: findProduct(id) }))
+                .filter((x) => Boolean(x.product));
 
-            {tab === "notifications" && (
-              <div className="space-y-3">
-                {[
-                  "Your Aurum Pods Pro 2 is out for delivery",
-                  "Flash sale: up to 70% off ends tonight",
-                  "Maison Elle dropped a new collection",
-                ].map((n, i) => (
-                  <motion.div
-                    key={n}
-                    initial={{ opacity: 0, x: 20 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    transition={{ delay: i * 0.08 }}
-                    className="flex items-center gap-3 rounded-2xl border border-border bg-card p-5 text-sm"
-                  >
-                    <span className="h-2 w-2 rounded-full bg-gold" />
-                    {n}
-                  </motion.div>
-                ))}
-              </div>
-            )}
+              return (
+                <div className="space-y-4">
+                  <div className="rounded-3xl border border-border bg-card p-5 shadow-sm">
+                    <h2 className="font-display text-2xl">My Product Reviews</h2>
+                    <p className="text-xs text-muted-foreground">
+                      Rate and review products from your orders.
+                    </p>
+                  </div>
+
+                  {reviewableProducts.length === 0 ? (
+                    <Empty text="Place an order to review your purchased products" />
+                  ) : (
+                    reviewableProducts.map(({ id, product: p }) => {
+                      const saved = userReviews[id];
+                      const draft = reviewDrafts[id] ?? { rating: 5, comment: "" };
+                      return (
+                        <div
+                          key={id}
+                          className="rounded-3xl border border-border bg-card p-5 shadow-sm"
+                        >
+                          <div className="flex flex-wrap items-start justify-between gap-4">
+                            <Link
+                              to="/product/$id"
+                              params={{ id }}
+                              className="flex items-center gap-4"
+                            >
+                              <img
+                                src={resolveImg(p?.image)}
+                                alt={p?.name || ""}
+                                className="h-14 w-14 rounded-xl bg-muted object-contain"
+                              />
+                              <div>
+                                <p className="font-semibold text-foreground hover:text-navy">
+                                  {p?.name}
+                                </p>
+                                <p className="text-xs text-muted-foreground">Verified Purchase</p>
+                              </div>
+                            </Link>
+                            {saved && (
+                              <span className="rounded-full bg-emerald-500/15 px-3 py-1 text-[11px] font-semibold text-emerald-700">
+                                Reviewed on {saved.date}
+                              </span>
+                            )}
+                          </div>
+
+                          {saved ? (
+                            <div className="mt-3 rounded-2xl border border-border/70 bg-background/60 p-4 text-sm">
+                              <p className="text-gold">
+                                {"★".repeat(saved.rating)}
+                                {"☆".repeat(Math.max(0, 5 - saved.rating))}
+                              </p>
+                              <p className="mt-1 text-foreground">{saved.comment}</p>
+                            </div>
+                          ) : (
+                            <div className="mt-4 space-y-3 border-t border-border/60 pt-4 text-xs">
+                              <div className="flex items-center gap-1.5">
+                                <span className="mr-2 font-semibold text-muted-foreground">
+                                  Your Rating:
+                                </span>
+                                {[1, 2, 3, 4, 5].map((star) => (
+                                  <button
+                                    key={star}
+                                    type="button"
+                                    onClick={() =>
+                                      setReviewDrafts((prev) => ({
+                                        ...prev,
+                                        [id]: { ...draft, rating: star },
+                                      }))
+                                    }
+                                    className={cn(
+                                      "text-lg transition",
+                                      star <= draft.rating ? "text-gold" : "text-muted-foreground/40",
+                                    )}
+                                  >
+                                    ★
+                                  </button>
+                                ))}
+                              </div>
+                              <div className="flex flex-wrap gap-2">
+                                <input
+                                  value={draft.comment}
+                                  onChange={(e) =>
+                                    setReviewDrafts((prev) => ({
+                                      ...prev,
+                                      [id]: { ...draft, comment: e.target.value },
+                                    }))
+                                  }
+                                  placeholder="Share your experience with this product..."
+                                  className="min-w-[220px] flex-1 rounded-xl border border-border bg-background px-3.5 py-2 text-xs outline-none focus:border-gold"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (!draft.comment.trim()) {
+                                      toast.error("Please write a short review comment.");
+                                      return;
+                                    }
+                                    const next = {
+                                      ...userReviews,
+                                      [id]: {
+                                        rating: draft.rating,
+                                        comment: draft.comment.trim(),
+                                        date: new Date().toISOString().slice(0, 10),
+                                      },
+                                    };
+                                    setUserReviews(next);
+                                    try {
+                                      localStorage.setItem(
+                                        `gujju-reviews-${user.id}`,
+                                        JSON.stringify(next),
+                                      );
+                                    } catch {}
+                                    toast.success("Thank you! Your review has been saved.");
+                                  }}
+                                  className="rounded-full bg-navy px-5 py-2 text-xs font-semibold text-pearl transition hover:bg-navy-soft"
+                                >
+                                  Submit Review
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              );
+            })()}
+
+            {tab === "notifications" && (() => {
+              const orderNotifications = orders.map((o) => {
+                const courierInfo = o.courierName ? ` via ${o.courierName}` : "";
+                const trackInfo = o.trackingNumber ? ` (Tracking: ${o.trackingNumber})` : "";
+                return {
+                  id: o.id,
+                  date: o.date,
+                  title:
+                    o.status === "Delivered"
+                      ? `Order ${o.id} has been delivered`
+                      : o.status === ("Cancelled" as string)
+                        ? `Order ${o.id} was cancelled`
+                        : `Order ${o.id} is ${o.status}${courierInfo}${trackInfo}`,
+                  trackingUrl: o.trackingUrl ?? null,
+                };
+              });
+
+              return (
+                <div className="space-y-3">
+                  <div className="rounded-3xl border border-border bg-card p-5 shadow-sm">
+                    <h2 className="font-display text-2xl">Notifications</h2>
+                    <p className="text-xs text-muted-foreground">
+                      Live order status and delivery updates for your account.
+                    </p>
+                  </div>
+                  {orderNotifications.length === 0 ? (
+                    <Empty text="No order notifications yet" />
+                  ) : (
+                    orderNotifications.map((n, i) => (
+                      <motion.div
+                        key={n.id}
+                        initial={{ opacity: 0, x: 16 }}
+                        animate={{ opacity: 1, x: 0 }}
+                        transition={{ delay: i * 0.05 }}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card p-5 text-sm shadow-sm"
+                      >
+                        <div className="flex items-center gap-3">
+                          <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-gold" />
+                          <div>
+                            <p className="font-medium text-foreground">{n.title}</p>
+                            <p className="text-xs text-muted-foreground">{n.date}</p>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {n.trackingUrl ? (
+                            <a
+                              href={n.trackingUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="rounded-full bg-navy px-4 py-1.5 text-xs font-semibold text-pearl"
+                            >
+                              Track →
+                            </a>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => navigate({ search: { tab: "orders" } })}
+                              className="rounded-full border border-border px-3.5 py-1.5 text-xs font-semibold text-navy hover:border-gold"
+                            >
+                              View Order
+                            </button>
+                          )}
+                        </div>
+                      </motion.div>
+                    ))
+                  )}
+                </div>
+              );
+            })()}
 
             {tab === "recent" &&
               (recent.length ? (
-                <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
-                  {recent.map((id, i) => {
-                    const p = findProduct(id);
-                    return p ? <ProductCard key={id} product={p} index={i} /> : null;
-                  })}
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-border bg-card p-5 shadow-sm">
+                    <div>
+                      <h2 className="font-display text-2xl">
+                        Recently Viewed ({recent.length})
+                      </h2>
+                      <p className="text-xs text-muted-foreground">
+                        Products you explored recently.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        useStore.setState({ recent: [] });
+                        toast.success("Cleared recently viewed history");
+                      }}
+                      className="rounded-full border border-border px-4 py-2 text-xs font-semibold text-muted-foreground transition hover:border-sale hover:text-sale"
+                    >
+                      Clear History
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-4 md:grid-cols-3">
+                    {recent.map((id, i) => {
+                      const p = findProduct(id);
+                      return p ? <ProductCard key={id} product={p} index={i} /> : null;
+                    })}
+                  </div>
                 </div>
               ) : (
                 <Empty text="Nothing viewed yet" />
               ))}
 
             {tab === "settings" && (
-              <div className="max-w-xl space-y-4 rounded-3xl border border-border bg-card p-8">
-                {[
-                  "Order updates by SMS",
-                  "Deal alerts by email",
-                  "Personalised recommendations",
-                ].map((s, i) => {
-                  const key = `nexora-cust-pref-${user.id}-${i}`;
-                  const initial =
-                    typeof window !== "undefined" && localStorage.getItem(key) !== null
-                      ? localStorage.getItem(key) === "true"
-                      : i !== 1;
-                  return (
-                    <label key={s} className="flex items-center justify-between text-sm">
-                      {s}
-                      <Switch
-                        defaultChecked={initial}
-                        onCheckedChange={(v) => {
-                          try {
-                            localStorage.setItem(key, String(v));
-                          } catch {
-                            // ignore
-                          }
-                          toast(`${s}: ${v ? "on" : "off"}`);
-                        }}
-                      />
-                    </label>
-                  );
-                })}
+              <div className="grid gap-6 lg:grid-cols-[1.2fr_0.8fr]">
+                <div className="space-y-4 rounded-3xl border border-border bg-card p-6 sm:p-8 shadow-sm">
+                  <div>
+                    <h2 className="font-display text-2xl">Notification &amp; Store Preferences</h2>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      Control how you receive order updates and offers.
+                    </p>
+                  </div>
+                  <div className="space-y-4 pt-2">
+                    {[
+                      "Order updates by SMS",
+                      "Deal alerts by email",
+                      "Personalised recommendations",
+                    ].map((s, i) => {
+                      const key = `nexora-cust-pref-${user.id}-${i}`;
+                      const initial =
+                        typeof window !== "undefined" && localStorage.getItem(key) !== null
+                          ? localStorage.getItem(key) === "true"
+                          : i !== 1;
+                      return (
+                        <label
+                          key={s}
+                          className="flex items-center justify-between rounded-2xl border border-border/70 bg-background/60 px-4 py-3 text-sm"
+                        >
+                          <span>{s}</span>
+                          <Switch
+                            defaultChecked={initial}
+                            onCheckedChange={(v) => {
+                              try {
+                                localStorage.setItem(key, String(v));
+                              } catch {
+                                // ignore
+                              }
+                              toast(`${s}: ${v ? "on" : "off"}`);
+                            }}
+                          />
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-4 rounded-3xl border border-border bg-card p-6 sm:p-8 shadow-sm">
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="h-4 w-4 text-gold-deep" />
+                    <h3 className="font-display text-xl">Account Security</h3>
+                  </div>
+                  <div className="space-y-2 text-xs text-muted-foreground">
+                    <p>
+                      Signed in as <b className="text-foreground">{profile.email}</b>
+                    </p>
+                    <p>All orders, saved addresses, and wishlist items sync automatically.</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => logout()}
+                    className="inline-flex items-center gap-2 rounded-full border border-sale/40 px-5 py-2.5 text-xs font-semibold text-sale transition hover:bg-sale/10"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    Sign Out of Account
+                  </button>
+                </div>
               </div>
             )}
           </motion.div>

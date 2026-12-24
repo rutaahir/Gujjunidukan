@@ -176,6 +176,13 @@ export function ProductWizardForm({
         ? String(initialData.price)
         : "",
   );
+  const [mrp, setMrp] = useState(
+    mainVar?.mrp
+      ? String(mainVar.mrp)
+      : initialData?.mrp
+        ? String(initialData.mrp)
+        : "",
+  );
   const [stock, setStock] = useState(
     mainVar?.stock !== undefined
       ? String(mainVar.stock)
@@ -321,7 +328,7 @@ export function ProductWizardForm({
           color: picked,
           size: primarySize,
           price: price || "",
-          mrp: price || "",
+          mrp: mrp || price || "",
           stock: stock || "10",
           image: "",
           images: [],
@@ -343,6 +350,7 @@ export function ProductWizardForm({
     setImages([]);
     setActivePreviewSrc(null);
     setPrice("");
+    setMrp("");
     setStock("25");
     setPrimaryColor("Black");
     setPrimarySize("");
@@ -361,6 +369,8 @@ export function ProductWizardForm({
 
   const submitProduct = async () => {
     const mainPrice = Number(price) || 0;
+    const rawMainMrp = Number(mrp) || 0;
+    const mainMrp = rawMainMrp > mainPrice ? rawMainMrp : mainPrice;
     const mainStock = Math.max(0, Math.floor(Number(stock) || 0));
     const mainGallery = Array.from(new Set(images.map((u) => u.trim()).filter(Boolean)));
     const finalImage = mainGallery[0] || img.watch;
@@ -395,7 +405,7 @@ export function ProductWizardForm({
       ...(effectiveMainColor ? { color: effectiveMainColor } : {}),
       ...(effectiveMainSize ? { size: effectiveMainSize } : {}),
       price: mainPrice > 0 ? mainPrice : 1,
-      mrp: mainPrice > 0 ? mainPrice : 1,
+      mrp: mainMrp > 0 ? mainMrp : mainPrice > 0 ? mainPrice : 1,
       stock: primaryStatus === "OutOfStock" ? 0 : mainStock,
       image: finalImage,
       images: finalImages,
@@ -404,6 +414,8 @@ export function ProductWizardForm({
 
     const extraVariants: ProductVariant[] = variants.map((v, idx) => {
       const vp = Number(v.price) || mainPrice || 1;
+      const rawVMrp = Number(v.mrp) || 0;
+      const vMrp = rawVMrp > vp ? rawVMrp : mainMrp > vp ? mainMrp : vp;
       const vs = Math.max(0, Math.floor(Number(v.stock) || 0));
       const vColor = showColorField ? v.color.trim() : "";
       const vSize = showOptionField ? v.size.trim() : "";
@@ -416,7 +428,7 @@ export function ProductWizardForm({
         ...(vColor ? { color: vColor } : {}),
         ...(vSize ? { size: vSize } : {}),
         price: vp,
-        mrp: vp,
+        mrp: vMrp,
         stock: vs,
         image: vCover,
         images: vGallery.length > 0 ? vGallery : [vCover],
@@ -431,7 +443,11 @@ export function ProductWizardForm({
     }
 
     const activeVariants: ProductVariant[] = [mainVariantEntry, ...extraVariants];
-    const effectivePrice = Math.min(...activeVariants.map((v) => v.price));
+    const cheapestVariant = activeVariants.reduce((best, cur) =>
+      cur.price < best.price ? cur : best,
+    );
+    const effectivePrice = cheapestVariant.price;
+    const effectiveMrp = Math.max(effectivePrice, cheapestVariant.mrp ?? effectivePrice);
     const effectiveStock = activeVariants.reduce(
       (sum, v) => sum + (v.available === false ? 0 : v.stock),
       0,
@@ -468,7 +484,7 @@ export function ProductWizardForm({
       subcategory: resolvedSubcategory,
       brand: resolvedVendorName,
       price: effectivePrice,
-      mrp: effectivePrice,
+      mrp: effectiveMrp,
       stock: effectiveStock,
       image: finalImage,
       images: finalImages,
@@ -1009,14 +1025,33 @@ export function ProductWizardForm({
 
                   <label className="text-xs">
                     <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                      Price (₹) *
+                      Price / MRP (₹)
+                    </span>
+                    <input
+                      type="number"
+                      min={1}
+                      value={mrp}
+                      onChange={(e) => setMrp(e.target.value)}
+                      placeholder="Original MRP"
+                      className="h-[36px] w-full rounded-xl border border-border bg-card px-3 text-xs font-semibold outline-none focus:border-gold"
+                    />
+                  </label>
+
+                  <label className="text-xs">
+                    <span className="mb-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      <span>Selling Price (₹) *</span>
+                      {Number(mrp) > Number(price) && Number(price) > 0 && (
+                        <span className="rounded bg-sale/15 px-1.5 py-0.2 font-bold text-sale">
+                          -{Math.round(((Number(mrp) - Number(price)) / Number(mrp)) * 100)}% OFF
+                        </span>
+                      )}
                     </span>
                     <input
                       type="number"
                       min={1}
                       value={price}
                       onChange={(e) => setPrice(e.target.value)}
-                      placeholder="0"
+                      placeholder="Selling Price"
                       className="h-[36px] w-full rounded-xl border border-border bg-card px-3 text-xs font-semibold outline-none focus:border-gold"
                     />
                   </label>
@@ -1063,6 +1098,7 @@ export function ProductWizardForm({
                         setImages([]);
     setActivePreviewSrc(null);
                         setPrice("");
+                        setMrp("");
                         setStock("0");
                         setPrimarySize("");
                         setPrimaryCustomOpt(false);
@@ -1338,17 +1374,30 @@ export function ProductWizardForm({
                           <input
                             type="number"
                             min={1}
+                            value={v.mrp}
+                            onChange={(e) =>
+                              setVariants((prev) =>
+                                prev.map((row, j) =>
+                                  j === idx ? { ...row, mrp: e.target.value } : row,
+                                ),
+                              )
+                            }
+                            placeholder="MRP ₹"
+                            className="h-[36px] rounded-xl border border-border bg-background px-3 text-xs font-semibold outline-none focus:border-gold"
+                          />
+
+                          <input
+                            type="number"
+                            min={1}
                             value={v.price}
                             onChange={(e) =>
                               setVariants((prev) =>
                                 prev.map((row, j) =>
-                                  j === idx
-                                    ? { ...row, price: e.target.value, mrp: e.target.value }
-                                    : row,
+                                  j === idx ? { ...row, price: e.target.value } : row,
                                 ),
                               )
                             }
-                            placeholder="Price ₹"
+                            placeholder="Selling ₹"
                             className="h-[36px] rounded-xl border border-border bg-background px-3 text-xs font-semibold outline-none focus:border-gold"
                           />
 

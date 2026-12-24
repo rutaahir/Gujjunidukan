@@ -259,7 +259,7 @@ export function QuickMenu() {
                 onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
                 aria-label="Back to top"
                 title="Back to top"
-                className="grid h-12 w-12 place-items-center rounded-full border border-gold/40 bg-card/95 text-navy shadow-luxe backdrop-blur transition hover:bg-gold-gradient"
+                className="grid h-12 w-12 place-items-center rounded-full border border-gold/40 bg-card/95 text-navy shadow-luxe backdrop-blur transition hover:bg-gold-gradient hover:text-navy dark:border-gold/60 dark:bg-slate-900/95 dark:text-gold-soft dark:ring-1 dark:ring-gold/25 dark:shadow-[0_8px_24px_rgba(0,0,0,0.65)] dark:hover:text-navy"
               >
                 <ArrowUp className="h-5 w-5" />
               </motion.button>
