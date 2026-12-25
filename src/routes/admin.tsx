@@ -345,6 +345,8 @@ function Admin() {
   const [qaNotes, setQaNotes] = useState<Record<string, string>>({});
 
   const [custSearch, setCustSearch] = useState("");
+  const [couponSearch, setCouponSearch] = useState("");
+  const [couponFilter, setCouponFilter] = useState<"all" | "active" | "inactive">("all");
   const [prodSearch, setProdSearch] = useState("");
   const [prodCatFilter, setProdCatFilter] = useState("all");
   const [prodVendorFilter, setProdVendorFilter] = useState("all");
@@ -420,11 +422,9 @@ function Admin() {
   const [editProd, setEditProd] = useState<{
     id: string;
     name: string;
-    price: string;
-    mrp: string;
-    stock: string;
-    status: "Active" | "Draft" | "Archived";
+    initialData: Partial<ProductWizardPayload>;
   } | null>(null);
+  const [loadingEditProd, setLoadingEditProd] = useState(false);
   const [orderSearch, setOrderSearch] = useState("");
   const [orderStatusFilter, setOrderStatusFilter] = useState("all");
   const [couriers, setCouriers] = useState<CourierServiceRecord[]>([]);
@@ -460,6 +460,11 @@ function Admin() {
     minSpend: "1000",
     label: "",
     expiresAt: "",
+    maxTotalUses: "",
+    perUserLimit: "1",
+    firstOrderOnly: false,
+    newUserDays: "",
+    maxDiscountAmount: "",
   });
 
   const loadAdminData = async () => {
@@ -839,6 +844,8 @@ function Admin() {
           specs: payload.specs,
           ...(payload.tag ? { tag: payload.tag } : {}),
           status: payload.status,
+          ...(payload.gujjuCashEarn !== undefined ? { gujjuCashEarn: payload.gujjuCashEarn } : {}),
+          ...(payload.gujjuCashPrice !== undefined ? { gujjuCashPrice: payload.gujjuCashPrice } : {}),
         },
       });
       if (res.success && res.productId) {
@@ -4314,21 +4321,66 @@ function Admin() {
                             <div className="flex items-center gap-2">
                               <button
                                 type="button"
-                                onClick={() =>
-                                  setEditProd({
-                                    id: p.id,
-                                    name: p.name,
-                                    price: String(p.price),
-                                    mrp: String(pMrp),
-                                    stock: String(p.stock),
-                                    status:
-                                      pStatus === "Draft" || pStatus === "Archived"
-                                        ? pStatus
-                                        : "Active",
-                                  })
-                                }
+                                disabled={loadingEditProd}
+                                onClick={async () => {
+                                  setLoadingEditProd(true);
+                                  try {
+                                    const full = await fetchAdminProductByIdFn({ data: p.id }).catch(
+                                      () => null,
+                                    );
+                                    const fallbackProd = catalogProducts.find((x) => x.id === p.id);
+                                    const src = full || fallbackProd;
+                                    const rowRec = p as AdminProductRecord;
+                                    const safeStatus: "Active" | "Draft" =
+                                      pStatus === "Draft" ? "Draft" : "Active";
+                                    setEditProd({
+                                      id: p.id,
+                                      name: src?.name ?? p.name,
+                                      initialData: {
+                                        vendorId: src?.vendorId ?? rowRec.vendorId ?? "nexora",
+                                        name: src?.name ?? p.name,
+                                        description: src?.description ?? rowRec.description ?? p.name,
+                                        category: (src?.category ?? p.category) as CategoryId,
+                                        subcategory: src?.specs?.["Subcategory"] ?? "",
+                                        brand: src?.brand ?? rowRec.brand ?? "Gujju ni Dukan",
+                                        price: src?.price ?? p.price,
+                                        mrp: src?.mrp ?? pMrp,
+                                        stock: src?.stock ?? p.stock,
+                                        image: src?.image ?? rowRec.image ?? "",
+                                        images:
+                                          src?.images && src.images.length > 0
+                                            ? src.images
+                                            : src?.image
+                                              ? [src.image]
+                                              : rowRec.image
+                                                ? [rowRec.image]
+                                                : [],
+                                        colors: src?.colors ?? [],
+                                        sizes: src?.sizes ?? [],
+                                        variants: src?.variants ?? [],
+                                        specs: src?.specs ?? {},
+                                        ...(src?.tag || rowRec.tag
+                                          ? { tag: (src?.tag ?? rowRec.tag) as string }
+                                          : {}),
+                                        status: safeStatus,
+                                        ...(src?.paymentModes
+                                          ? { paymentModes: src.paymentModes }
+                                          : {}),
+                                        ...(src?.whatsappNumber
+                                          ? { whatsappNumber: src.whatsappNumber }
+                                          : {}),
+                                        gujjuCashEarn:
+                                          src?.gujjuCashEarn ?? rowRec.gujjuCashEarn ?? 0,
+                                        gujjuCashPrice:
+                                          src?.gujjuCashPrice ?? rowRec.gujjuCashPrice ?? 0,
+                                      },
+                                    });
+                                  } finally {
+                                    setLoadingEditProd(false);
+                                  }
+                                }}
                                 aria-label="Edit product"
-                                className="rounded-lg border border-border p-1.5 hover:border-gold"
+                                className="rounded-lg border border-border p-1.5 hover:border-gold disabled:opacity-50"
                               >
                                 <Pencil className="h-3.5 w-3.5" />
                               </button>
@@ -4781,123 +4833,88 @@ function Admin() {
 
       {editProd && (
         <div
-          className="fixed inset-0 z-50 grid place-items-center bg-navy/50 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 grid place-items-center bg-navy/55 p-4 backdrop-blur-sm"
           onClick={() => setEditProd(null)}
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-3xl bg-card p-6 shadow-luxe"
+            className="max-h-[92vh] w-full max-w-4xl overflow-y-auto rounded-3xl bg-pearl-gradient p-6 shadow-luxe md:p-8"
           >
             <div className="mb-4 flex items-center justify-between">
-              <h3 className="font-display text-2xl">Edit Product</h3>
-              <button onClick={() => setEditProd(null)} aria-label="Close">
+              <div>
+                <h2 className="font-display text-2xl">Edit Product — {editProd.name}</h2>
+                <p className="text-xs text-muted-foreground">
+                  Update product details, variants, images, specs &amp; Gujju Cash settings in Global Catalog &amp; MySQL.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditProd(null)}
+                aria-label="Close"
+                className="grid h-9 w-9 place-items-center rounded-full border border-border bg-card hover:border-gold"
+              >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                const ok = await updateAdminProductFn({
-                  data: {
-                    productId: editProd.id,
-                    name: editProd.name,
-                    price: Number(editProd.price),
-                    mrp: Number(editProd.mrp) || Number(editProd.price),
-                    stock: Number(editProd.stock),
-                    status: editProd.status,
-                  },
-                });
-                if (ok) {
-                  await loadAdminData();
-                  const fresh = await fetchProductsFn().catch(() => []);
-                  if (fresh.length) useStore.getState().setCatalog(fresh);
-                  toast.success("Product updated in MySQL!");
-                } else {
-                  toast.info("Product updated locally");
+
+            <ProductWizardForm
+              key={editProd.id}
+              mode="admin"
+              isEdit
+              initialData={editProd.initialData}
+              categories={dbCategories.length > 0 ? dbCategories : catalogCategories}
+              vendors={(vendors.length ? vendors : catalogVendors).map((v) => ({
+                id: v.id,
+                name: v.name,
+              }))}
+              defaultVendorId={editProd.initialData.vendorId ?? "nexora"}
+              defaultBrand={editProd.initialData.brand ?? "Gujju ni Dukan Originals"}
+              submitting={savingProduct}
+              onCancel={() => setEditProd(null)}
+              onSubmit={async (payload) => {
+                setSavingProduct(true);
+                const targetId = editProd.id;
+                try {
+                  const ok = await updateAdminProductFn({
+                    data: {
+                      productId: targetId,
+                      name: payload.name,
+                      price: payload.price,
+                      mrp: payload.mrp,
+                      stock: payload.stock,
+                      status: payload.status,
+                      category: payload.category,
+                      description: payload.description,
+                      image: payload.image,
+                      images: payload.images,
+                      specs: payload.specs,
+                      variants: payload.variants,
+                      ...(payload.tag ? { tag: payload.tag } : {}),
+                      ...(payload.gujjuCashEarn !== undefined
+                        ? { gujjuCashEarn: payload.gujjuCashEarn }
+                        : {}),
+                      ...(payload.gujjuCashPrice !== undefined
+                        ? { gujjuCashPrice: payload.gujjuCashPrice }
+                        : {}),
+                    },
+                  });
+                  if (ok) {
+                    await loadAdminData();
+                    const fresh = await fetchProductsFn().catch(() => []);
+                    if (fresh.length) useStore.getState().setCatalog(fresh);
+                    toast.success("Product updated with all details in MySQL!", {
+                      description: payload.name,
+                    });
+                  } else {
+                    toast.info("Product updated locally");
+                  }
+                  setEditProd(null);
+                  return true;
+                } finally {
+                  setSavingProduct(false);
                 }
-                setEditProd(null);
               }}
-              className="space-y-3"
-            >
-              <label className="block text-sm">
-                <span className="mb-1 block text-muted-foreground">Name</span>
-                <input
-                  required
-                  value={editProd.name}
-                  onChange={(e) => setEditProd({ ...editProd, name: e.target.value })}
-                  className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
-                />
-              </label>
-              <div className="grid grid-cols-2 gap-3">
-                <label className="block text-sm">
-                  <span className="mb-1 block text-muted-foreground">Price (₹)</span>
-                  <input
-                    required
-                    type="number"
-                    min={1}
-                    value={editProd.price}
-                    onChange={(e) => setEditProd({ ...editProd, price: e.target.value })}
-                    className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
-                  />
-                </label>
-                <label className="block text-sm">
-                  <span className="mb-1 block text-muted-foreground">MRP (₹)</span>
-                  <input
-                    required
-                    type="number"
-                    min={1}
-                    value={editProd.mrp}
-                    onChange={(e) => setEditProd({ ...editProd, mrp: e.target.value })}
-                    className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
-                  />
-                </label>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <label className="block text-sm">
-                  <span className="mb-1 block text-muted-foreground">Stock</span>
-                  <input
-                    required
-                    type="number"
-                    min={0}
-                    value={editProd.stock}
-                    onChange={(e) => setEditProd({ ...editProd, stock: e.target.value })}
-                    className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
-                  />
-                </label>
-                <label className="block text-sm">
-                  <span className="mb-1 block text-muted-foreground">Status</span>
-                  <select
-                    value={editProd.status}
-                    onChange={(e) =>
-                      setEditProd({
-                        ...editProd,
-                        status: e.target.value as "Active" | "Draft" | "Archived",
-                      })
-                    }
-                    className="w-full rounded-xl border border-border bg-background px-3 py-2 text-sm"
-                  >
-                    <option value="Active">Active</option>
-                    <option value="Draft">Draft</option>
-                    <option value="Archived">Archived</option>
-                  </select>
-                </label>
-              </div>
-              <div className="flex justify-end gap-2 pt-3">
-                <button
-                  type="button"
-                  onClick={() => setEditProd(null)}
-                  className="rounded-full border border-border px-4 py-2 text-xs font-semibold"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="rounded-full bg-gold-gradient px-5 py-2 text-xs font-bold text-navy shadow-gold"
-                >
-                  Save Changes
-                </button>
-              </div>
-            </form>
+            />
           </div>
         </div>
       )}
@@ -5014,142 +5031,590 @@ function Admin() {
         </div>
       )}
 
-      {tab === "coupons" && (
-        <div className="space-y-6">
-          <Panel title="Create Promotional Coupon">
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                if (!couponForm.code.trim() || !couponForm.label.trim()) return;
-                const code = couponForm.code.trim().toUpperCase();
-                const pct = Number(couponForm.pct);
-                const minSpend = Number(couponForm.minSpend) || 0;
-                const res = await createCouponFn({
-                  data: {
-                    code,
-                    pct,
-                    minSpend,
-                    label: couponForm.label.trim(),
-                    ...(couponForm.expiresAt ? { expiresAt: couponForm.expiresAt } : {}),
-                  },
-                });
-                if (res.success) {
-                  await loadAdminData();
-                  toast.success(`Coupon ${code} saved to MySQL`);
-                } else {
-                  setCoupons((prev) => [
-                    ...prev.filter((c) => c.code !== code),
-                    { code, pct, min: minSpend, label: couponForm.label.trim(), active: true },
-                  ]);
-                  toast.info(`Coupon ${code} added locally`);
-                }
-                setCouponForm({ code: "", pct: "15", minSpend: "1000", label: "", expiresAt: "" });
-              }}
-              className="grid gap-3 sm:grid-cols-5"
-            >
-              <input
-                required
-                value={couponForm.code}
-                onChange={(e) => setCouponForm({ ...couponForm, code: e.target.value })}
-                placeholder="CODE (e.g. DIWALI25)"
-                className="rounded-xl border border-border bg-background px-3 py-2 text-xs uppercase"
-              />
-              <input
-                required
-                type="number"
-                min={1}
-                max={90}
-                value={couponForm.pct}
-                onChange={(e) => setCouponForm({ ...couponForm, pct: e.target.value })}
-                placeholder="Discount %"
-                className="rounded-xl border border-border bg-background px-3 py-2 text-xs"
-              />
-              <input
-                type="number"
-                min={0}
-                value={couponForm.minSpend}
-                onChange={(e) => setCouponForm({ ...couponForm, minSpend: e.target.value })}
-                placeholder="Min Spend ₹"
-                className="rounded-xl border border-border bg-background px-3 py-2 text-xs"
-              />
-              <input
-                required
-                value={couponForm.label}
-                onChange={(e) => setCouponForm({ ...couponForm, label: e.target.value })}
-                placeholder="Label (e.g. 25% off festive)"
-                className="rounded-xl border border-border bg-background px-3 py-2 text-xs"
-              />
-              <input
-                type="date"
-                value={couponForm.expiresAt}
-                onChange={(e) => setCouponForm({ ...couponForm, expiresAt: e.target.value })}
-                title="Optional expiry date"
-                className="rounded-xl border border-border bg-background px-3 py-2 text-xs"
-              />
-              <button
-                type="submit"
-                className="rounded-full bg-gold-gradient px-4 py-2 text-xs font-bold text-navy shadow-gold sm:col-span-5 sm:justify-self-end sm:px-6"
-              >
-                + Add Coupon
-              </button>
-            </form>
-          </Panel>
+      {tab === "coupons" && (() => {
+        const nowIso = new Date().toISOString().slice(0, 10);
+        const isExpiredCoupon = (c: AdminCouponRecord) =>
+          Boolean(c.expiresAt && c.expiresAt.slice(0, 10) < nowIso);
+        const activeCount = coupons.filter((c) => c.active && !isExpiredCoupon(c)).length;
+        const inactiveCount = coupons.length - activeCount;
+        const filteredCoupons = coupons.filter((c) => {
+          const expired = isExpiredCoupon(c);
+          const isLive = c.active && !expired;
+          if (couponFilter === "active" && !isLive) return false;
+          if (couponFilter === "inactive" && isLive) return false;
+          const q = couponSearch.trim().toLowerCase();
+          if (q && !`${c.code} ${c.label}`.toLowerCase().includes(q)) return false;
+          return true;
+        });
+        const previewPct = Math.max(1, Math.min(90, Number(couponForm.pct) || 10));
+        const previewMin = Math.max(0, Number(couponForm.minSpend) || 0);
+        const sampleOrder = Math.max(5000, previewMin || 5000);
+        const sampleSaved = Math.round((sampleOrder * previewPct) / 100);
 
-          <Panel title="Promotional Coupons (MySQL `coupons`)">
-            <div className="grid gap-3 sm:grid-cols-2">
-              {coupons.map((c, i) => (
-                <div
-                  key={c.code}
-                  className="flex items-center justify-between rounded-2xl border border-border bg-card p-4"
+        return (
+          <div className="space-y-6">
+            {/* KPI Strip */}
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <Stat
+                label="Total Coupons"
+                value={String(coupons.length)}
+                delta="Configured in MySQL"
+                icon={Tag}
+              />
+              <Stat
+                label="Active & Live"
+                value={String(activeCount)}
+                delta="Redeemable at checkout"
+                icon={CheckCircle2}
+              />
+              <Stat
+                label="Paused / Expired"
+                value={String(inactiveCount)}
+                delta="Not currently accepted"
+                icon={Clock}
+              />
+              <Stat
+                label="Orders Placed"
+                value={String(dbOrders.length)}
+                delta="Eligible for promo codes"
+                icon={ShoppingCart}
+              />
+            </div>
+
+            <div className="grid gap-6 lg:grid-cols-[1.25fr_1fr]">
+              <Panel title="Create Promotional Coupon">
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!couponForm.code.trim()) {
+                      toast.error("Please enter a coupon code (e.g. DIWALI25)");
+                      return;
+                    }
+                    const code = couponForm.code.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, "");
+                    const pct = Math.max(1, Math.min(90, Number(couponForm.pct) || 10));
+                    const minSpend = Math.max(0, Number(couponForm.minSpend) || 0);
+                    const label =
+                      couponForm.label.trim() ||
+                      `${pct}% off${minSpend > 0 ? ` on orders above ${inr(minSpend)}` : ""}`;
+                    const maxTotalUses =
+                      couponForm.maxTotalUses.trim() && Number(couponForm.maxTotalUses) > 0
+                        ? Math.round(Number(couponForm.maxTotalUses))
+                        : null;
+                    const perUserLimit =
+                      couponForm.perUserLimit.trim() !== ""
+                        ? Math.max(0, Math.round(Number(couponForm.perUserLimit)))
+                        : 1;
+                    const newUserDays =
+                      couponForm.newUserDays.trim() && Number(couponForm.newUserDays) > 0
+                        ? Math.round(Number(couponForm.newUserDays))
+                        : null;
+                    const maxDiscountAmount =
+                      couponForm.maxDiscountAmount.trim() && Number(couponForm.maxDiscountAmount) > 0
+                        ? Math.round(Number(couponForm.maxDiscountAmount))
+                        : null;
+                    const res = await createCouponFn({
+                      data: {
+                        code,
+                        pct,
+                        minSpend,
+                        label,
+                        ...(couponForm.expiresAt ? { expiresAt: couponForm.expiresAt } : {}),
+                        maxTotalUses,
+                        perUserLimit,
+                        firstOrderOnly: couponForm.firstOrderOnly,
+                        newUserDays,
+                        maxDiscountAmount,
+                      },
+                    });
+                    if (res.success) {
+                      await loadAdminData();
+                      toast.success(`Coupon ${code} saved to MySQL`);
+                    } else {
+                      setCoupons((prev) => [
+                        ...prev.filter((c) => c.code !== code),
+                        {
+                          code,
+                          pct,
+                          min: minSpend,
+                          label,
+                          active: true,
+                          ...(couponForm.expiresAt ? { expiresAt: couponForm.expiresAt } : {}),
+                          maxTotalUses,
+                          usedCount: 0,
+                          perUserLimit,
+                          firstOrderOnly: couponForm.firstOrderOnly,
+                          newUserDays,
+                          maxDiscountAmount,
+                        },
+                      ]);
+                      toast.info(`Coupon ${code} added locally`);
+                    }
+                    setCouponForm({
+                      code: "",
+                      pct: "15",
+                      minSpend: "1000",
+                      label: "",
+                      expiresAt: "",
+                      maxTotalUses: "",
+                      perUserLimit: "1",
+                      firstOrderOnly: false,
+                      newUserDays: "",
+                      maxDiscountAmount: "",
+                    });
+                  }}
+                  className="space-y-4 text-xs"
                 >
-                  <div>
-                    <p className="font-mono font-bold text-foreground">
-                      {c.code}{" "}
-                      <span className="ml-1 text-xs font-normal text-gold-deep">({c.pct}% off)</span>
-                    </p>
-                    <p className="text-xs text-muted-foreground">
-                      {c.label} · Min ₹{c.min.toLocaleString("en-IN")}
-                    </p>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="block">
+                      <span className="mb-1 flex items-center justify-between font-semibold text-muted-foreground">
+                        <span>Coupon Code *</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const prefixes = ["GUJJU", "FESTIVE", "SAVE", "VIP", "DEAL"];
+                            const pfx = prefixes[Math.floor(Math.random() * prefixes.length)];
+                            const pctVal = Math.max(5, Math.min(50, Number(couponForm.pct) || 15));
+                            const rand = Math.floor(10 + Math.random() * 89);
+                            setCouponForm({
+                              ...couponForm,
+                              code: `${pfx}${pctVal}${rand}`.slice(0, 14),
+                            });
+                          }}
+                          className="text-[11px] font-bold text-gold-deep hover:underline"
+                        >
+                          Auto-Generate
+                        </button>
+                      </span>
+                      <input
+                        required
+                        value={couponForm.code}
+                        onChange={(e) =>
+                          setCouponForm({
+                            ...couponForm,
+                            code: e.target.value.toUpperCase().replace(/\s+/g, ""),
+                          })
+                        }
+                        placeholder="e.g. DIWALI25"
+                        className="w-full rounded-xl border border-border bg-background px-3.5 py-2.5 font-mono text-xs font-bold uppercase outline-none focus:border-gold"
+                      />
+                    </label>
+
+                    <label className="block">
+                      <span className="mb-1 block font-semibold text-muted-foreground">
+                        Minimum Order Spend (₹)
+                      </span>
+                      <input
+                        type="number"
+                        min={0}
+                        value={couponForm.minSpend}
+                        onChange={(e) => setCouponForm({ ...couponForm, minSpend: e.target.value })}
+                        placeholder="0 for no minimum"
+                        className="w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-xs outline-none focus:border-gold"
+                      />
+                    </label>
                   </div>
-                  <div className="flex items-center gap-3">
+
+                  <div>
+                    <div className="mb-1 flex items-center justify-between">
+                      <span className="font-semibold text-muted-foreground">Discount (%) *</span>
+                      <div className="flex gap-1">
+                        {[5, 10, 15, 20, 25, 40].map((preset) => (
+                          <button
+                            type="button"
+                            key={preset}
+                            onClick={() => setCouponForm({ ...couponForm, pct: String(preset) })}
+                            className={cn(
+                              "rounded-full border px-2 py-0.5 text-[10px] font-bold transition",
+                              Number(couponForm.pct) === preset
+                                ? "border-gold bg-gold-gradient text-navy"
+                                : "border-border bg-background text-muted-foreground hover:border-gold",
+                            )}
+                          >
+                            {preset}%
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                     <input
-                      type="checkbox"
-                      checked={c.active}
-                      onChange={async () => {
-                        const nextActive = !c.active;
-                        setCoupons(
-                          coupons.map((x, j) => (j === i ? { ...x, active: nextActive } : x)),
-                        );
-                        const ok = await toggleCouponFn({
-                          data: { code: c.code, isActive: nextActive },
-                        });
-                        toast(
-                          ok
-                            ? `${c.code} ${nextActive ? "enabled" : "disabled"} in MySQL`
-                            : `${c.code} updated locally`,
-                        );
-                      }}
-                      className="h-4 w-4 accent-gold"
+                      required
+                      type="number"
+                      min={1}
+                      max={90}
+                      value={couponForm.pct}
+                      onChange={(e) => setCouponForm({ ...couponForm, pct: e.target.value })}
+                      placeholder="15"
+                      className="w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-xs font-semibold outline-none focus:border-gold"
                     />
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="block">
+                      <span className="mb-1 block font-semibold text-muted-foreground">
+                        Customer-Facing Label *
+                      </span>
+                      <input
+                        required
+                        value={couponForm.label}
+                        onChange={(e) => setCouponForm({ ...couponForm, label: e.target.value })}
+                        placeholder="e.g. 25% off festive orders"
+                        className="w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-xs outline-none focus:border-gold"
+                      />
+                    </label>
+
+                    <label className="block">
+                      <span className="mb-1 block font-semibold text-muted-foreground">
+                        Expiry Date (optional)
+                      </span>
+                      <input
+                        type="date"
+                        min={nowIso}
+                        value={couponForm.expiresAt}
+                        onChange={(e) => setCouponForm({ ...couponForm, expiresAt: e.target.value })}
+                        className="w-full rounded-xl border border-border bg-background px-3.5 py-2.5 text-xs outline-none focus:border-gold"
+                      />
+                    </label>
+                  </div>
+
+                  {/* Usage Limits & Customer Eligibility Rules */}
+                  <div className="space-y-3 rounded-2xl border border-border/80 bg-muted/30 p-3.5">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-foreground">
+                      Customer Eligibility &amp; Redemption Limits
+                    </p>
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      <label className="block">
+                        <span className="mb-1 block font-semibold text-muted-foreground">
+                          Max Customers / Uses
+                        </span>
+                        <input
+                          type="number"
+                          min={1}
+                          value={couponForm.maxTotalUses}
+                          onChange={(e) =>
+                            setCouponForm({ ...couponForm, maxTotalUses: e.target.value })
+                          }
+                          placeholder="e.g. 100 (Unlimited)"
+                          className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs outline-none focus:border-gold"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="mb-1 block font-semibold text-muted-foreground">
+                          Uses Per Customer
+                        </span>
+                        <select
+                          value={couponForm.perUserLimit}
+                          onChange={(e) =>
+                            setCouponForm({ ...couponForm, perUserLimit: e.target.value })
+                          }
+                          className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs font-medium outline-none focus:border-gold"
+                        >
+                          <option value="1">1 time per customer</option>
+                          <option value="2">2 times per customer</option>
+                          <option value="3">3 times per customer</option>
+                          <option value="0">Unlimited per customer</option>
+                        </select>
+                      </label>
+                      <label className="block">
+                        <span className="mb-1 block font-semibold text-muted-foreground">
+                          Max Discount Cap (₹)
+                        </span>
+                        <input
+                          type="number"
+                          min={1}
+                          value={couponForm.maxDiscountAmount}
+                          onChange={(e) =>
+                            setCouponForm({ ...couponForm, maxDiscountAmount: e.target.value })
+                          }
+                          placeholder="e.g. 500 (No cap)"
+                          className="w-full rounded-xl border border-border bg-background px-3 py-2 text-xs outline-none focus:border-gold"
+                        />
+                      </label>
+                    </div>
+
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-border bg-background px-3 py-2 text-xs font-medium">
+                        <input
+                          type="checkbox"
+                          checked={couponForm.firstOrderOnly}
+                          onChange={(e) =>
+                            setCouponForm({ ...couponForm, firstOrderOnly: e.target.checked })
+                          }
+                          className="h-4 w-4 accent-gold"
+                        />
+                        <span>First Order Only (0 prior orders)</span>
+                      </label>
+
+                      <label className="flex items-center gap-2 rounded-xl border border-border bg-background px-3 py-1.5 text-xs">
+                        <span className="shrink-0 font-semibold text-muted-foreground">
+                          New Users:
+                        </span>
+                        <select
+                          value={couponForm.newUserDays}
+                          onChange={(e) =>
+                            setCouponForm({ ...couponForm, newUserDays: e.target.value })
+                          }
+                          className="w-full bg-transparent font-medium outline-none"
+                        >
+                          <option value="">Any registered customer</option>
+                          <option value="1">Registered today (last 24h)</option>
+                          <option value="7">Registered within 7 days</option>
+                          <option value="15">Registered within 15 days</option>
+                          <option value="30">Registered within 30 days</option>
+                        </select>
+                      </label>
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end pt-1">
                     <button
-                      type="button"
-                      onClick={async () => {
-                        const ok = await deleteCouponFn({ data: c.code });
-                        setCoupons((prev) => prev.filter((x) => x.code !== c.code));
-                        toast.success(ok ? `Deleted ${c.code} from MySQL` : `Removed ${c.code}`);
-                      }}
-                      aria-label="Delete coupon"
-                      className="text-muted-foreground hover:text-sale"
+                      type="submit"
+                      className="rounded-full bg-gold-gradient px-6 py-2.5 text-xs font-bold text-navy shadow-gold transition hover:opacity-95"
                     >
-                      <Trash2 className="h-4 w-4" />
+                      + Publish Coupon
                     </button>
                   </div>
+                </form>
+              </Panel>
+
+              {/* Live Coupon Preview */}
+              <Panel title="Checkout Coupon Preview">
+                <div className="space-y-4">
+                  <div className="relative overflow-hidden rounded-2xl border border-dashed border-gold bg-gradient-to-br from-[#faf6ef] via-card to-amber-500/10 p-5">
+                    <div className="flex items-start justify-between gap-3">
+                      <div>
+                        <span className="inline-block rounded-full bg-navy px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-gold-soft">
+                          Promo Code
+                        </span>
+                        <p className="mt-2 font-mono text-2xl font-extrabold tracking-wider text-foreground">
+                          {couponForm.code.trim().toUpperCase() || "DIWALI25"}
+                        </p>
+                        <p className="mt-1 text-xs text-muted-foreground">
+                          {couponForm.label.trim() ||
+                            `${previewPct}% off${previewMin > 0 ? ` on orders above ${inr(previewMin)}` : " on your order"}`}
+                        </p>
+                      </div>
+                      <div className="rounded-2xl bg-gold-gradient px-3.5 py-2 text-center text-navy shadow-sm">
+                        <p className="text-lg font-extrabold leading-none">{previewPct}%</p>
+                        <p className="mt-0.5 text-[10px] font-bold uppercase">OFF</p>
+                      </div>
+                    </div>
+
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-3 text-[11px] text-muted-foreground">
+                      <span>
+                        Min Spend:{" "}
+                        <strong className="text-foreground">
+                          {previewMin > 0 ? inr(previewMin) : "None"}
+                        </strong>
+                      </span>
+                      <span>
+                        Expires:{" "}
+                        <strong className="text-foreground">
+                          {couponForm.expiresAt || "Never"}
+                        </strong>
+                      </span>
+                    </div>
+
+                    <div className="mt-2.5 flex flex-wrap gap-1.5">
+                      <span className="rounded-full bg-background/80 px-2.5 py-0.5 text-[10px] font-semibold text-foreground ring-1 ring-border">
+                        {couponForm.maxTotalUses && Number(couponForm.maxTotalUses) > 0
+                          ? `First ${Number(couponForm.maxTotalUses)} customers`
+                          : "Unlimited customers"}
+                      </span>
+                      <span className="rounded-full bg-background/80 px-2.5 py-0.5 text-[10px] font-semibold text-foreground ring-1 ring-border">
+                        {couponForm.perUserLimit === "0"
+                          ? "Unlimited / user"
+                          : `${couponForm.perUserLimit || "1"}x / user`}
+                      </span>
+                      {couponForm.firstOrderOnly && (
+                        <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                          First Order Only
+                        </span>
+                      )}
+                      {couponForm.newUserDays && Number(couponForm.newUserDays) > 0 && (
+                        <span className="rounded-full bg-sky-500/15 px-2.5 py-0.5 text-[10px] font-bold text-sky-700 dark:text-sky-300">
+                          New Users (&le;{couponForm.newUserDays}d)
+                        </span>
+                      )}
+                      {couponForm.maxDiscountAmount && Number(couponForm.maxDiscountAmount) > 0 && (
+                        <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 text-[10px] font-bold text-amber-800 dark:text-amber-300">
+                          Up to {inr(Number(couponForm.maxDiscountAmount))}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="rounded-2xl border border-border bg-muted/40 p-3.5 text-xs">
+                    <p className="font-semibold text-foreground">Sample Checkout Calculation</p>
+                    <p className="mt-1 text-muted-foreground">
+                      On a <strong>{inr(sampleOrder)}</strong> cart, the customer saves{" "}
+                      <strong className="text-emerald-700 dark:text-emerald-400">
+                        {inr(sampleSaved)}
+                      </strong>{" "}
+                      and pays <strong>{inr(sampleOrder - sampleSaved)}</strong>.
+                    </p>
+                  </div>
                 </div>
-              ))}
+              </Panel>
             </div>
-          </Panel>
-        </div>
-      )}
+
+            <Panel
+              title={`Promotional Coupons (${filteredCoupons.length})`}
+              action={
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                    <input
+                      value={couponSearch}
+                      onChange={(e) => setCouponSearch(e.target.value)}
+                      placeholder="Search code or label..."
+                      className="h-8 rounded-full border border-border bg-background pl-8 pr-3 text-xs outline-none focus:border-gold"
+                    />
+                  </div>
+                  {(["all", "active", "inactive"] as const).map((f) => (
+                    <button
+                      type="button"
+                      key={f}
+                      onClick={() => setCouponFilter(f)}
+                      className={cn(
+                        "rounded-full px-3 py-1 text-[11px] font-semibold capitalize transition",
+                        couponFilter === f
+                          ? "bg-navy text-pearl"
+                          : "border border-border bg-background text-muted-foreground hover:border-gold",
+                      )}
+                    >
+                      {f}
+                    </button>
+                  ))}
+                </div>
+              }
+            >
+              {filteredCoupons.length > 0 ? (
+                <div className="grid gap-3 md:grid-cols-2">
+                  {filteredCoupons.map((c) => {
+                    const expired = isExpiredCoupon(c);
+                    const isLive = c.active && !expired;
+                    return (
+                      <div
+                        key={c.code}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card p-4 transition hover:border-gold/60"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="rounded-lg border border-gold/40 bg-gold/10 px-2.5 py-0.5 font-mono text-sm font-bold text-foreground">
+                              {c.code}
+                            </span>
+                            <span className="rounded-full bg-navy/10 px-2 py-0.5 text-[11px] font-bold text-navy dark:bg-white/10 dark:text-pearl">
+                              {c.pct}% OFF
+                            </span>
+                            <span
+                              className={cn(
+                                "rounded-full px-2 py-0.5 text-[10px] font-bold uppercase",
+                                expired
+                                  ? "bg-rose-500/15 text-rose-600"
+                                  : isLive
+                                    ? "bg-emerald-500/15 text-emerald-700"
+                                    : "bg-muted text-muted-foreground",
+                              )}
+                            >
+                              {expired ? "Expired" : c.active ? "Active" : "Paused"}
+                            </span>
+                          </div>
+                          <p className="mt-1.5 text-xs text-muted-foreground">
+                            {c.label} · Min {c.min > 0 ? inr(c.min) : "₹0"}
+                            {c.expiresAt ? ` · Expires ${c.expiresAt.slice(0, 10)}` : " · No expiry"}
+                          </p>
+                          <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] font-semibold">
+                            <span className="rounded-full bg-muted px-2 py-0.5 text-foreground">
+                              {c.maxTotalUses && c.maxTotalUses > 0
+                                ? `Used ${c.usedCount ?? 0} / ${c.maxTotalUses}`
+                                : `${c.usedCount ?? 0} used · Unlimited`}
+                            </span>
+                            <span className="rounded-full bg-muted px-2 py-0.5 text-muted-foreground">
+                              {(c.perUserLimit ?? 1) === 0
+                                ? "Unlimited / user"
+                                : `${c.perUserLimit ?? 1}x / user`}
+                            </span>
+                            {c.firstOrderOnly && (
+                              <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-emerald-700 dark:text-emerald-300">
+                                First Order Only
+                              </span>
+                            )}
+                            {c.newUserDays && c.newUserDays > 0 && (
+                              <span className="rounded-full bg-sky-500/15 px-2 py-0.5 text-sky-700 dark:text-sky-300">
+                                New Users (&le;{c.newUserDays}d)
+                              </span>
+                            )}
+                            {c.maxDiscountAmount && c.maxDiscountAmount > 0 && (
+                              <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-amber-800 dark:text-amber-300">
+                                Cap {inr(c.maxDiscountAmount)}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void navigator.clipboard?.writeText(c.code);
+                              toast.success(`Copied ${c.code}`);
+                            }}
+                            className="rounded-full border border-border px-3 py-1 text-[11px] font-semibold hover:border-gold"
+                          >
+                            Copy
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const nextActive = !c.active;
+                              setCoupons((prev) =>
+                                prev.map((x) =>
+                                  x.code === c.code ? { ...x, active: nextActive } : x,
+                                ),
+                              );
+                              const ok = await toggleCouponFn({
+                                data: { code: c.code, isActive: nextActive },
+                              });
+                              toast(
+                                ok
+                                  ? `${c.code} ${nextActive ? "activated" : "paused"} in MySQL`
+                                  : `${c.code} updated locally`,
+                              );
+                            }}
+                            className={cn(
+                              "rounded-full px-3 py-1 text-[11px] font-bold transition",
+                              c.active
+                                ? "bg-amber-500/15 text-amber-800 hover:bg-amber-500/25 dark:text-amber-300"
+                                : "bg-emerald-600 text-white hover:bg-emerald-700",
+                            )}
+                          >
+                            {c.active ? "Pause" : "Activate"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const ok = await deleteCouponFn({ data: c.code });
+                              setCoupons((prev) => prev.filter((x) => x.code !== c.code));
+                              toast.success(ok ? `Deleted ${c.code} from MySQL` : `Removed ${c.code}`);
+                            }}
+                            aria-label="Delete coupon"
+                            className="rounded-full border border-border p-1.5 text-muted-foreground transition hover:border-sale hover:text-sale"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="py-10 text-center text-xs text-muted-foreground">
+                  No coupons match the current search or filter.
+                </div>
+              )}
+            </Panel>
+          </div>
+        );
+      })()}
 
       {tab === "plans" && (
         <div className="space-y-6">

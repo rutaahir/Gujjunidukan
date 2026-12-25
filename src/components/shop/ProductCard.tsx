@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { motion, AnimatePresence } from "framer-motion";
-import { Check, Heart, ShoppingBag, Eye, GitCompare, BadgeCheck } from "lucide-react";
+import { Check, Heart, ShoppingBag, Eye, GitCompare, BadgeCheck, MessageCircle } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
@@ -34,6 +34,11 @@ export function ProductCard({
   const vendor = catalogVendors.find((v) => v.id === product.vendorId);
   const off = discount(product);
   const out = product.stock === 0;
+  const isWhatsappOnly = Boolean(
+    product.paymentModes?.includes("whatsapp") &&
+      !product.paymentModes?.includes("online") &&
+      !product.paymentModes?.includes("cod"),
+  );
 
   const wish = () => {
     const on = toggleWish(product.id);
@@ -47,6 +52,7 @@ export function ProductCard({
     toast(on ? "Added to wishlist" : "Removed from wishlist", { description: product.name });
   };
   const addCart = () => {
+    if (isWhatsappOnly) return;
     const variant = [product.colors[0], product.sizes?.[0]].filter(Boolean).join(" / ") || undefined;
     triggerFlyToCart(resolveImg(product.image), imgRef.current);
     setPacked(true);
@@ -132,24 +138,34 @@ export function ProductCard({
             </span>
           )}
           <div className="absolute inset-x-3 bottom-3 z-10 flex translate-y-4 gap-2 opacity-0 transition-all duration-500 group-hover:translate-y-0 group-hover:opacity-100">
-            <button
-              disabled={out}
-              onClick={addCart}
-              className={cn(
-                "flex flex-1 items-center justify-center gap-1.5 rounded-full py-2 text-xs font-semibold text-pearl transition active:scale-95 disabled:opacity-50",
-                packed ? "bg-[#8d5529]" : "bg-navy hover:bg-[#8b5428]",
-              )}
-            >
-              {packed ? (
-                <>
-                  <Check className="h-3.5 w-3.5" /> Packed!
-                </>
-              ) : (
-                <>
-                  <ShoppingBag className="h-3.5 w-3.5" /> {out ? "Sold out" : "Quick add"}
-                </>
-              )}
-            </button>
+            {isWhatsappOnly ? (
+              <Link
+                to="/product/$id"
+                params={{ id: product.id }}
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-full bg-[#25D366] py-2 text-xs font-semibold text-white transition hover:bg-[#1fb857] active:scale-95"
+              >
+                <MessageCircle className="h-3.5 w-3.5" /> WhatsApp Only
+              </Link>
+            ) : (
+              <button
+                disabled={out}
+                onClick={addCart}
+                className={cn(
+                  "flex flex-1 items-center justify-center gap-1.5 rounded-full py-2 text-xs font-semibold text-pearl transition active:scale-95 disabled:opacity-50",
+                  packed ? "bg-[#8d5529]" : "bg-navy hover:bg-[#8b5428]",
+                )}
+              >
+                {packed ? (
+                  <>
+                    <Check className="h-3.5 w-3.5" /> Packed!
+                  </>
+                ) : (
+                  <>
+                    <ShoppingBag className="h-3.5 w-3.5" /> {out ? "Sold out" : "Quick add"}
+                  </>
+                )}
+              </button>
+            )}
             <button
               onClick={() => setQuick(true)}
               aria-label="Quick view"
@@ -202,6 +218,20 @@ export function ProductCard({
               </span>
             )}
           </div>
+          {((product.gujjuCashEarn ?? 0) > 0 || (product.gujjuCashPrice ?? 0) > 0) && (
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+              {(product.gujjuCashEarn ?? 0) > 0 && (
+                <span className="rounded-full border border-amber-400/45 bg-amber-500/10 px-2 py-0.5 text-amber-700 dark:text-amber-300">
+                  🪙 +{product.gujjuCashEarn?.toLocaleString("en-IN")} Gujju Cash
+                </span>
+              )}
+              {(product.gujjuCashPrice ?? 0) > 0 && (
+                <span className="rounded-full border border-gold/50 bg-gold/10 px-2 py-0.5 text-gold-deep dark:text-gold-soft">
+                  🪙 Buy: {product.gujjuCashPrice?.toLocaleString("en-IN")} GC
+                </span>
+              )}
+            </div>
+          )}
         </div>
       </motion.article>
       {typeof document !== "undefined" &&

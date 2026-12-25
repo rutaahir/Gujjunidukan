@@ -34,6 +34,8 @@ export type ProductWizardPayload = {
   status: "Active" | "Draft";
   paymentModes?: ProductPaymentMode[];
   whatsappNumber?: string;
+  gujjuCashEarn?: number;
+  gujjuCashPrice?: number;
 };
 
 type VariantDraft = {
@@ -166,6 +168,12 @@ export function ProductWizardForm({
     isCustomInitSub ? rawInitSub : "",
   );
   const [tag, setTag] = useState(initialData?.tag ?? "");
+  const [gujjuCashEarn, setGujjuCashEarn] = useState(
+    initialData?.gujjuCashEarn ? String(initialData.gujjuCashEarn) : "",
+  );
+  const [gujjuCashPrice, setGujjuCashPrice] = useState(
+    initialData?.gujjuCashPrice ? String(initialData.gujjuCashPrice) : "",
+  );
 
   const [images, setImages] = useState<string[]>(initMainImages);
   const [activePreviewSrc, setActivePreviewSrc] = useState<string | null>(null);
@@ -497,6 +505,12 @@ export function ProductWizardForm({
       paymentModes: activePaymentModes,
       ...(activePaymentModes.includes("whatsapp") && whatsappNumber.trim()
         ? { whatsappNumber: whatsappNumber.trim() }
+        : {}),
+      ...(mode === "admin"
+        ? {
+            gujjuCashEarn: Math.max(0, Math.round(Number(gujjuCashEarn) || 0)),
+            gujjuCashPrice: Math.max(0, Math.round(Number(gujjuCashPrice) || 0)),
+          }
         : {}),
     });
 
@@ -1112,6 +1126,50 @@ export function ProductWizardForm({
                   </div>
                 </div>
               </div>
+
+              {/* Admin-Only Gujju Cash Reward & Redeem Price */}
+              {mode === "admin" && (
+                <div className="rounded-2xl border border-amber-400/50 bg-gradient-to-r from-amber-500/10 via-gold/10 to-amber-500/5 p-4">
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-bold text-foreground">
+                        🪙 Gujju Cash Rewards &amp; Redeem Price (Admin Only)
+                      </p>
+                      <p className="text-[11px] text-muted-foreground">
+                        Set how much Gujju Cash a customer earns on purchase, and optionally set a Gujju Cash price so customers can buy this product using Gujju Cash.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <label className="text-xs">
+                      <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        Gujju Cash Earned on Purchase (e.g. 50)
+                      </span>
+                      <input
+                        type="number"
+                        min={0}
+                        placeholder="0 (no Gujju Cash earned)"
+                        value={gujjuCashEarn}
+                        onChange={(e) => setGujjuCashEarn(e.target.value)}
+                        className="h-[38px] w-full rounded-xl border border-amber-400/40 bg-card px-3 text-xs font-semibold outline-none focus:border-gold"
+                      />
+                    </label>
+                    <label className="text-xs">
+                      <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        Buy Using Gujju Cash Price (e.g. 10000)
+                      </span>
+                      <input
+                        type="number"
+                        min={0}
+                        placeholder="0 (cannot buy with Gujju Cash)"
+                        value={gujjuCashPrice}
+                        onChange={(e) => setGujjuCashPrice(e.target.value)}
+                        className="h-[38px] w-full rounded-xl border border-amber-400/40 bg-card px-3 text-xs font-semibold outline-none focus:border-gold"
+                      />
+                    </label>
+                  </div>
+                </div>
+              )}
 
               {/* Variant Count Selector */}
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-gold/35 bg-pearl-gradient/45 px-4 py-3">

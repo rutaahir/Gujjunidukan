@@ -391,16 +391,17 @@ function CategoryRail() {
         {/* Streaming touch-scrollable marquee track running behind the trolley basket */}
         <div
           ref={railRef}
-          onMouseEnter={() => {
-            pausedRef.current = true;
+          onPointerEnter={(e) => {
+            if (e.pointerType === "mouse") pausedRef.current = true;
           }}
-          onMouseLeave={() => {
-            if (!touchingRef.current) pausedRef.current = false;
+          onPointerLeave={(e) => {
+            if (e.pointerType === "mouse" && !touchingRef.current) pausedRef.current = false;
           }}
           onTouchStart={handleTouchStart}
           onTouchEnd={handleTouchEnd}
           onTouchCancel={handleTouchEnd}
           onScroll={handleScroll}
+          style={{ scrollBehavior: "auto" }}
           className="no-scrollbar flex w-full touch-pan-x items-center gap-2 overflow-x-auto py-3.5 pl-20 pr-4 md:gap-4 md:py-4 md:pl-28 md:pr-8"
         >
           {repeated.map((c, i) => (

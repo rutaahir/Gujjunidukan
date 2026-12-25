@@ -2,7 +2,9 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Bell,
+  Crosshair,
   Heart,
+  Loader2,
   MapPin,
   Package,
   Settings,
@@ -112,6 +114,161 @@ function Account() {
   const [reviewDrafts, setReviewDrafts] = useState<
     Record<string, { rating: number; comment: string }>
   >({});
+  const [detectingAccountLoc, setDetectingAccountLoc] = useState(false);
+
+  const fetchAccountLiveLocation = async () => {
+    setDetectingAccountLoc(true);
+    const applyIpFallback = async (reason?: string) => {
+      const providers = [
+        async () => {
+          const r = await fetch("https://ipwho.is/");
+          const d = (await r.json()) as { success?: boolean; city?: string; region?: string; postal?: string };
+          if (d.success && (d.city || d.region)) {
+            return {
+              city: d.city || "",
+              state: d.region || "",
+              pin: (d.postal || "").replace(/\D/g, "").slice(0, 6),
+            };
+          }
+          return null;
+        },
+        async () => {
+          const r = await fetch("https://get.geojs.io/v1/ip/geo.json");
+          const d = (await r.json()) as { city?: string; region?: string };
+          if (d.city || d.region) return { city: d.city || "", state: d.region || "", pin: "" };
+          return null;
+        },
+      ];
+      for (const p of providers) {
+        try {
+          const hit = await p();
+          if (hit) {
+            setNewAddr((prev) => ({
+              ...prev,
+              ...(hit.city ? { city: hit.city } : {}),
+              ...(hit.state ? { state: hit.state } : {}),
+              ...(hit.pin.length === 6 ? { postalCode: hit.pin } : {}),
+            }));
+            toast.info(`City detected: ${[hit.city, hit.state].filter(Boolean).join(", ")}`, {
+              description:
+                reason || "Please enter your street address and pincode.",
+            });
+            return;
+          }
+        } catch {
+          // try next
+        }
+      }
+      toast.error("Could not detect live location. Please enter manually.");
+    };
+
+    if (!navigator.geolocation || !window.isSecureContext) {
+      await applyIpFallback(
+        !window.isSecureContext
+          ? "Phone GPS requires HTTPS (currently on local HTTP). Detected city via IP — enter street & pincode."
+          : undefined,
+      );
+      setDetectingAccountLoc(false);
+      return;
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        try {
+          const { latitude, longitude, accuracy } = pos.coords;
+          const res = await fetch(
+            `https://nominatim.openstreetmap.org/reverse?format=json&addressdetails=1&zoom=18&lat=${latitude}&lon=${longitude}`,
+          );
+          const data = (await res.json()) as {
+            address?: {
+              house_number?: string;
+              road?: string;
+              neighbourhood?: string;
+              suburb?: string;
+              city_district?: string;
+              city?: string;
+              town?: string;
+              village?: string;
+              state_district?: string;
+              county?: string;
+              state?: string;
+              postcode?: string;
+            };
+          };
+          const a = data.address;
+          const pin = (a?.postcode || "").replace(/\D/g, "").slice(0, 6);
+          let city = (a?.state_district || a?.city || a?.town || a?.village || a?.county || "")
+            .replace(/\s+District$/i, "")
+            .trim();
+          let stateName = a?.state || "";
+
+          if (pin.length === 6) {
+            try {
+              const pinRes = await fetch(`https://api.postalpincode.in/pincode/${pin}`);
+              const pinJson = (await pinRes.json()) as {
+                PostOffice?: { District: string; State: string }[];
+              }[];
+              const po = pinJson?.[0]?.PostOffice?.[0];
+              if (po?.District) city = po.District;
+              if (po?.State) stateName = po.State;
+            } catch {
+              // keep nominatim values
+            }
+          }
+
+          const isCoarseDesktop = Boolean(accuracy && accuracy > 1000);
+          if (isCoarseDesktop) {
+            setNewAddr((prev) => ({
+              ...prev,
+              streetAddress: "",
+              ...(city ? { city } : {}),
+              ...(stateName ? { state: stateName } : {}),
+              postalCode: "",
+            }));
+            toast.info(
+              `City detected: ${city || "Ahmedabad"} (±${Math.round((accuracy || 50000) / 1000)} km via PC/ISP)`,
+              {
+                description: "Desktop browsers don't have GPS — please enter your street address and pincode.",
+              },
+            );
+          } else {
+            const street = [
+              a?.house_number,
+              a?.road,
+              a?.neighbourhood,
+              a?.suburb,
+              a?.city_district,
+            ]
+              .filter(Boolean)
+              .filter((p, idx, arr) => {
+                const s = String(p).trim();
+                return s.toLowerCase() !== city.toLowerCase() && arr.indexOf(p) === idx;
+              })
+              .join(", ");
+            setNewAddr((prev) => ({
+              ...prev,
+              ...(street ? { streetAddress: street } : {}),
+              ...(city ? { city } : {}),
+              ...(stateName ? { state: stateName } : {}),
+              ...(pin.length === 6 ? { postalCode: pin } : {}),
+            }));
+            toast.success("Live location fetched!", {
+              description: [street, city, stateName, pin].filter(Boolean).join(", "),
+            });
+          }
+        } catch {
+          await applyIpFallback();
+        } finally {
+          setDetectingAccountLoc(false);
+        }
+      },
+      () => {
+        void applyIpFallback().finally(() => setDetectingAccountLoc(false));
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 },
+    );
+  };
+
   const [newAddr, setNewAddr] = useState({
     recipientName: user?.fullName || "",
     phone: user?.phone || "",
@@ -878,7 +1035,22 @@ function Account() {
                     onSubmit={handleAddAddress}
                     className="rounded-3xl border border-gold/40 bg-gold-soft/10 p-6 space-y-4 animate-in fade-in slide-in-from-top-4"
                   >
-                    <h3 className="font-semibold text-foreground text-sm">Add New Address</h3>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="font-semibold text-foreground text-sm">Add New Address</h3>
+                      <button
+                        type="button"
+                        disabled={detectingAccountLoc}
+                        onClick={() => void fetchAccountLiveLocation()}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-gold-gradient px-3.5 py-1.5 text-xs font-bold text-navy shadow-xs transition hover:opacity-95 disabled:opacity-60"
+                      >
+                        {detectingAccountLoc ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Crosshair className="h-3.5 w-3.5" />
+                        )}
+                        {detectingAccountLoc ? "Fetching..." : "Use Current Live Location"}
+                      </button>
+                    </div>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                       <div>
                         <label className="text-xs font-medium text-muted-foreground block mb-1">

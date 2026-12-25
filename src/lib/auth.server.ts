@@ -14,6 +14,7 @@ export interface AuthUser {
   role: "customer" | "vendor" | "admin" | "support";
   tier: "Standard" | "Silver" | "Gold" | "Platinum";
   points: number;
+  gujjuCash: number;
   vendorId?: string | null;
 }
 
@@ -55,6 +56,7 @@ interface UserRow extends RowDataPacket {
   role: "customer" | "vendor" | "admin" | "support";
   tier: "Standard" | "Silver" | "Gold" | "Platinum";
   points: number;
+  gujju_cash?: number;
   status: "active" | "inactive" | "banned";
 }
 
@@ -143,6 +145,7 @@ export async function registerUser(input: {
       role,
       tier: "Standard",
       points: 100,
+      gujjuCash: 0,
       ...(vendorId ? { vendorId } : {}),
     };
 
@@ -168,8 +171,11 @@ export async function loginUser(input: {
 }): Promise<{ success: boolean; user?: AuthUser; token?: string; error?: string; dbOffline?: boolean }> {
   try {
     const email = input.email.trim().toLowerCase();
+    await query<ResultSetHeader>(
+      `ALTER TABLE users ADD COLUMN gujju_cash INT NOT NULL DEFAULT 0`,
+    ).catch(() => {});
     const rows = await query<UserRow[]>(
-      "SELECT id, email, phone, password_hash, full_name, role, tier, points, status FROM users WHERE email = ? LIMIT 1",
+      "SELECT id, email, phone, password_hash, full_name, role, tier, points, COALESCE(gujju_cash, 0) AS gujju_cash, status FROM users WHERE email = ? LIMIT 1",
       [email],
     );
 
@@ -204,6 +210,7 @@ export async function loginUser(input: {
       role: row["role"],
       tier: row["tier"],
       points: Number(row["points"]) || 0,
+      gujjuCash: Number(row["gujju_cash"]) || 0,
       ...(vendorId ? { vendorId } : {}),
     };
 
@@ -225,8 +232,11 @@ export async function loginUser(input: {
  */
 export async function getUserProfile(userId: string): Promise<AuthUser | null> {
   try {
+    await query<ResultSetHeader>(
+      `ALTER TABLE users ADD COLUMN gujju_cash INT NOT NULL DEFAULT 0`,
+    ).catch(() => {});
     const rows = await query<UserRow[]>(
-      "SELECT id, email, phone, full_name, role, tier, points FROM users WHERE id = ? LIMIT 1",
+      "SELECT id, email, phone, full_name, role, tier, points, COALESCE(gujju_cash, 0) AS gujju_cash FROM users WHERE id = ? LIMIT 1",
       [userId],
     );
     if (!rows.length) return null;
@@ -239,6 +249,7 @@ export async function getUserProfile(userId: string): Promise<AuthUser | null> {
       role: r["role"],
       tier: r["tier"],
       points: Number(r["points"]) || 0,
+      gujjuCash: Number(r["gujju_cash"]) || 0,
     };
   } catch {
     return null;

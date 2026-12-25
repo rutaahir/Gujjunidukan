@@ -231,6 +231,8 @@ export type Product = {
   tag?: string;
   paymentModes?: ProductPaymentMode[];
   whatsappNumber?: string;
+  gujjuCashEarn?: number;
+  gujjuCashPrice?: number;
 };
 
 const p = (o: Product) => o;

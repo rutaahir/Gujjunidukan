@@ -2,8 +2,11 @@ import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   ChevronDown,
+  Coins,
+  Crosshair,
   Grid2x2,
   Heart,
+  Loader2,
   MapPin,
   Menu,
   Search,
@@ -19,12 +22,13 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { inr } from "@/lib/data";
+import { getUserAddressesFn } from "@/lib/api";
+import type { AddressRecord } from "@/lib/auth.server";
 import { resolveCategoryImg, resolveImg } from "@/lib/images";
 import { useStore } from "@/lib/store";
 import { cn } from "@/lib/utils";
 import { MercuryNavbar, type MercuryNavItem } from "./MercuryNavbar";
 
-const cities = ["Ahmedabad", "Mumbai", "Delhi", "Bengaluru", "Dubai", "London", "New York"];
 const nav: { label: string; cat?: string; hot?: boolean; to?: "/" | "/deals" }[] = [
   { label: "Home", to: "/" },
   { label: "Deals", to: "/deals", hot: true },
@@ -59,6 +63,12 @@ export function Header() {
   const [scrolled, setScrolled] = useState(false);
   const [mega, setMega] = useState(false);
   const [locOpen, setLocOpen] = useState(false);
+  const [locQuery, setLocQuery] = useState("");
+  const [locDetecting, setLocDetecting] = useState(false);
+  const [locSearching, setLocSearching] = useState(false);
+  const [locError, setLocError] = useState<string | null>(null);
+  const [locResults, setLocResults] = useState<{ label: string; sub?: string }[]>([]);
+  const [savedAddrs, setSavedAddrs] = useState<AddressRecord[]>([]);
   const [mobile, setMobile] = useState(false);
   const [q, setQ] = useState("");
   const [focus, setFocus] = useState(false);
@@ -102,7 +112,172 @@ export function Header() {
   useEffect(() => {
     setMobile(false);
     setMega(false);
+    setLocOpen(false);
   }, [path]);
+
+  useEffect(() => {
+    if (!locOpen || !user?.id || user.id === "usr_demo_01") return;
+    getUserAddressesFn({ data: user.id })
+      .then((list) => {
+        if (Array.isArray(list)) setSavedAddrs(list);
+      })
+      .catch(() => {});
+  }, [locOpen, user?.id]);
+
+  useEffect(() => {
+    if (!locOpen) return;
+    const qTrim = locQuery.trim();
+    if (qTrim.length < 2) {
+      setLocResults([]);
+      setLocSearching(false);
+      return;
+    }
+    const timer = window.setTimeout(async () => {
+      setLocSearching(true);
+      setLocError(null);
+      try {
+        if (/^\d{6}$/.test(qTrim)) {
+          const resp = await fetch(`https://api.postalpincode.in/pincode/${qTrim}`);
+          const json = (await resp.json()) as {
+            Status?: string;
+            PostOffice?: { Name: string; District: string; State: string }[];
+          }[];
+          const po = json?.[0]?.PostOffice ?? [];
+          if (po.length > 0) {
+            const seen = new Set<string>();
+            const items: { label: string; sub?: string }[] = [];
+            for (const office of po.slice(0, 6)) {
+              const label = `${office.District}, ${qTrim}`;
+              if (!seen.has(label)) {
+                seen.add(label);
+                items.push({ label, sub: `${office.Name} · ${office.State}` });
+              }
+            }
+            setLocResults(items);
+            setLocSearching(false);
+            return;
+          }
+        }
+        const resp = await fetch(
+          `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=6&q=${encodeURIComponent(qTrim)}`,
+        );
+        const rows = (await resp.json()) as {
+          display_name: string;
+          address?: {
+            city?: string;
+            town?: string;
+            village?: string;
+            state_district?: string;
+            state?: string;
+            postcode?: string;
+            country?: string;
+          };
+        }[];
+        const items: { label: string; sub?: string }[] = [];
+        const seen = new Set<string>();
+        for (const r of rows) {
+          const a = r.address;
+          const city =
+            a?.city || a?.town || a?.village || a?.state_district || r.display_name.split(",")[0] || qTrim;
+          const pin = a?.postcode ? `, ${a.postcode}` : "";
+          const label = `${city}${pin}`;
+          if (!seen.has(label)) {
+            seen.add(label);
+            const sub = [a?.state, a?.country].filter(Boolean).join(", ");
+            items.push({ label, ...(sub ? { sub } : {}) });
+          }
+        }
+        setLocResults(items);
+      } catch {
+        setLocError("Could not search locations right now.");
+      } finally {
+        setLocSearching(false);
+      }
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [locQuery, locOpen]);
+
+  const detectLiveLocation = async () => {
+    setLocDetecting(true);
+    setLocError(null);
+
+    const applyLabel = (label: string) => {
+      useStore.getState().setLocation(label);
+      setLocDetecting(false);
+      setLocOpen(false);
+    };
+
+    const fallbackIpLocation = async () => {
+      const providers = [
+        async () => {
+          const r = await fetch("https://ipwho.is/");
+          const d = (await r.json()) as { success?: boolean; city?: string; region?: string; postal?: string };
+          if (d.success && d.city) return [d.city, d.postal].filter(Boolean).join(", ");
+          return "";
+        },
+        async () => {
+          const r = await fetch("https://get.geojs.io/v1/ip/geo.json");
+          const d = (await r.json()) as { city?: string; region?: string; country?: string };
+          return [d.city, d.region].filter(Boolean).join(", ") || d.country || "";
+        },
+      ];
+      for (const p of providers) {
+        try {
+          const label = await p();
+          if (label) {
+            applyLabel(label);
+            return;
+          }
+        } catch {
+          // try next
+        }
+      }
+      setLocDetecting(false);
+      setLocError("Could not detect live location. Search your city or 6-digit PIN below.");
+    };
+
+    if (!navigator.geolocation || !window.isSecureContext) {
+      await fallbackIpLocation();
+      return;
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        try {
+          const { latitude, longitude } = pos.coords;
+          const res = await fetch(
+            `https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}`,
+          );
+          const data = (await res.json()) as {
+            address?: {
+              suburb?: string;
+              city?: string;
+              town?: string;
+              village?: string;
+              state_district?: string;
+              state?: string;
+              postcode?: string;
+            };
+          };
+          const a = data.address;
+          const rawCity = a?.state_district || a?.city || a?.town || a?.village || a?.suburb || a?.state;
+          const place = rawCity ? rawCity.replace(/\s+District$/i, "").trim() : "";
+          const pin = a?.postcode ? `, ${a.postcode}` : "";
+          if (place) {
+            applyLabel(`${place}${pin}`);
+          } else {
+            await fallbackIpLocation();
+          }
+        } catch {
+          await fallbackIpLocation();
+        }
+      },
+      () => {
+        void fallbackIpLocation();
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 },
+    );
+  };
 
   const catalogProducts = useStore((s) => s.catalogProducts);
   const catalogCategories = useStore((s) => s.catalogCategories);
@@ -256,12 +431,13 @@ export function Header() {
             <div className="flex items-center gap-1.5 md:gap-2">
               <div className="relative hidden md:block">
                 <button
+                  type="button"
                   onClick={() => setLocOpen((o) => !o)}
-                  className="flex h-10 items-center gap-1.5 rounded-full border border-[#c88e5a]/25 bg-[#fffcf7]/92 px-3.5 text-xs font-semibold text-[#522a13] shadow-[0_2px_10px_-4px_rgba(82,42,19,0.08)] transition hover:border-[#c88e5a] hover:bg-[#faf2e6]/70 dark:border-border dark:bg-card dark:text-foreground dark:hover:bg-muted"
+                  className="flex h-10 max-w-[190px] items-center gap-1.5 rounded-full border border-[#c88e5a]/25 bg-[#fffcf7]/92 px-3.5 text-xs font-semibold text-[#522a13] shadow-[0_2px_10px_-4px_rgba(82,42,19,0.08)] transition hover:border-[#c88e5a] hover:bg-[#faf2e6]/70 dark:border-border dark:bg-card dark:text-foreground dark:hover:bg-muted"
                 >
-                  <MapPin className="h-3.5 w-3.5 text-[#b5733b]" />
-                  <span>{location}</span>
-                  <ChevronDown className="h-3.5 w-3.5 opacity-65" />
+                  <MapPin className="h-3.5 w-3.5 shrink-0 text-[#b5733b]" />
+                  <span className="truncate">{location}</span>
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-65" />
                 </button>
                 <AnimatePresence>
                   {locOpen && (
@@ -269,26 +445,120 @@ export function Header() {
                       initial={{ opacity: 0, y: -8 }}
                       animate={{ opacity: 1, y: 0 }}
                       exit={{ opacity: 0, y: -8 }}
-                      className="absolute right-0 top-11 z-50 w-52 rounded-2xl border border-border bg-card p-2 shadow-luxe"
+                      className="absolute right-0 top-11 z-50 w-72 rounded-2xl border border-border bg-card p-3 shadow-luxe"
                     >
-                      <p className="px-3 py-2 text-xs uppercase tracking-widest text-muted-foreground">
-                        Deliver to
-                      </p>
-                      {cities.map((c) => (
+                      <div className="mb-2 flex items-center justify-between">
+                        <p className="text-[11px] font-bold uppercase tracking-widest text-muted-foreground">
+                          Deliver to
+                        </p>
                         <button
-                          key={c}
-                          onClick={() => {
-                            useStore.getState().setLocation(c);
-                            setLocOpen(false);
-                          }}
-                          className={cn(
-                            "block w-full rounded-lg px-3 py-2 text-left text-sm hover:bg-muted",
-                            c === location && "font-semibold text-gold-deep",
-                          )}
+                          type="button"
+                          onClick={() => setLocOpen(false)}
+                          aria-label="Close location picker"
+                          className="rounded-full p-1 text-muted-foreground hover:bg-muted"
                         >
-                          {c}
+                          <X className="h-3.5 w-3.5" />
                         </button>
-                      ))}
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={locDetecting}
+                        onClick={() => void detectLiveLocation()}
+                        className="flex w-full items-center justify-center gap-2 rounded-xl bg-gold-gradient px-3 py-2 text-xs font-bold text-navy shadow-xs transition hover:opacity-95 disabled:opacity-60"
+                      >
+                        {locDetecting ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Crosshair className="h-3.5 w-3.5" />
+                        )}
+                        {locDetecting ? "Fetching live location..." : "Use Current Live Location"}
+                      </button>
+
+                      {locError && (
+                        <p className="mt-2 rounded-lg bg-rose-500/10 px-2.5 py-1.5 text-[11px] text-rose-600 dark:text-rose-400">
+                          {locError}
+                        </p>
+                      )}
+
+                      <div className="relative mt-2.5">
+                        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                        <input
+                          value={locQuery}
+                          onChange={(e) => setLocQuery(e.target.value)}
+                          placeholder="Search city or 6-digit PIN..."
+                          className="h-9 w-full rounded-xl border border-border bg-background pl-8 pr-3 text-xs outline-none focus:border-gold"
+                        />
+                      </div>
+
+                      {locSearching && (
+                        <div className="flex items-center gap-2 px-2 py-3 text-xs text-muted-foreground">
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          Searching locations...
+                        </div>
+                      )}
+
+                      {!locSearching && locResults.length > 0 && (
+                        <div className="mt-2 max-h-48 space-y-1 overflow-y-auto">
+                          {locResults.map((item) => (
+                            <button
+                              type="button"
+                              key={item.label}
+                              onClick={() => {
+                                useStore.getState().setLocation(item.label);
+                                setLocQuery("");
+                                setLocOpen(false);
+                              }}
+                              className="block w-full rounded-lg px-2.5 py-2 text-left text-xs transition hover:bg-muted"
+                            >
+                              <p className="font-semibold text-foreground">{item.label}</p>
+                              {item.sub && (
+                                <p className="truncate text-[10px] text-muted-foreground">{item.sub}</p>
+                              )}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      {!locSearching && locQuery.trim().length >= 2 && locResults.length === 0 && (
+                        <p className="px-2 py-3 text-center text-xs text-muted-foreground">
+                          No matching city or PIN found.
+                        </p>
+                      )}
+
+                      {!locQuery.trim() && savedAddrs.length > 0 && (
+                        <div className="mt-3 border-t border-border/70 pt-2">
+                          <p className="mb-1 px-1 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+                            Saved Addresses
+                          </p>
+                          <div className="max-h-36 space-y-1 overflow-y-auto">
+                            {savedAddrs.map((a) => {
+                              const label = `${a.city}, ${a.postalCode}`;
+                              return (
+                                <button
+                                  type="button"
+                                  key={a.id}
+                                  onClick={() => {
+                                    useStore.getState().setLocation(label);
+                                    setLocOpen(false);
+                                  }}
+                                  className={cn(
+                                    "block w-full rounded-lg px-2.5 py-1.5 text-left text-xs transition hover:bg-muted",
+                                    label === location && "bg-gold/10 font-semibold text-gold-deep",
+                                  )}
+                                >
+                                  <p className="font-semibold text-foreground">
+                                    {a.addressType} · {label}
+                                  </p>
+                                  <p className="truncate text-[10px] text-muted-foreground">
+                                    {a.streetAddress}
+                                  </p>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
                     </motion.div>
                   )}
                 </AnimatePresence>
@@ -326,6 +596,18 @@ export function Header() {
                 <ShoppingCart className="h-[18px] w-[18px]" />
                 {cartCount > 0 && <Badge n={cartCount} />}
               </button>
+
+              {user && (
+                <Link
+                  to="/account"
+                  title={`Gujju Cash Balance: ${(user.gujjuCash ?? 0).toLocaleString("en-IN")}`}
+                  aria-label="Gujju Cash Balance"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-amber-400/50 bg-amber-500/10 px-3 text-xs font-bold text-amber-800 shadow-xs transition hover:border-amber-500 hover:bg-amber-500/20 dark:border-amber-400/40 dark:bg-amber-500/15 dark:text-amber-300"
+                >
+                  <Coins className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                  <span>{(user.gujjuCash ?? 0).toLocaleString("en-IN")}</span>
+                </Link>
+              )}
 
               {user ? (
                 <div className="relative hidden sm:block">
@@ -467,7 +749,29 @@ export function Header() {
                   </Link>
                 ))}
               </div>
-              <div className="mt-6 space-y-1 text-sm font-medium">
+              <div className="mt-5 rounded-2xl border border-border bg-muted/40 p-3">
+                <p className="text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                  Deliver to
+                </p>
+                <p className="mt-0.5 flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                  <MapPin className="h-3.5 w-3.5 text-gold-deep" />
+                  <span className="truncate">{location}</span>
+                </p>
+                <button
+                  type="button"
+                  disabled={locDetecting}
+                  onClick={() => void detectLiveLocation()}
+                  className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-xl bg-gold-gradient px-3 py-1.5 text-xs font-bold text-navy shadow-xs disabled:opacity-60"
+                >
+                  {locDetecting ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Crosshair className="h-3.5 w-3.5" />
+                  )}
+                  {locDetecting ? "Fetching location..." : "Use Current Live Location"}
+                </button>
+              </div>
+              <div className="mt-5 space-y-1 text-sm font-medium">
                 <Link to="/deals" className="block rounded-lg px-3 py-2 hover:bg-muted">
                   Deals
                 </Link>

@@ -57,6 +57,70 @@ async function ensureMediaColumns(): Promise<void> {
   }
 }
 
+let gujjuCashSchemaEnsured = false;
+export async function ensureGujjuCashSchema(): Promise<void> {
+  if (gujjuCashSchemaEnsured) return;
+  try {
+    for (const sql of [
+      `ALTER TABLE products ADD COLUMN gujju_cash_earn INT NOT NULL DEFAULT 0`,
+      `ALTER TABLE products ADD COLUMN gujju_cash_price INT NOT NULL DEFAULT 0`,
+      `ALTER TABLE users ADD COLUMN gujju_cash INT NOT NULL DEFAULT 0`,
+      `ALTER TABLE orders MODIFY COLUMN payment_method VARCHAR(32) NOT NULL DEFAULT 'card'`,
+      `ALTER TABLE orders ADD COLUMN gujju_cash_used INT NOT NULL DEFAULT 0`,
+      `ALTER TABLE orders ADD COLUMN gujju_cash_earned INT NOT NULL DEFAULT 0`,
+    ]) {
+      await query<ResultSetHeader>(sql).catch(() => {});
+    }
+    await query<ResultSetHeader>(`
+      CREATE TABLE IF NOT EXISTS gujju_cash_transactions (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        user_id VARCHAR(64) NOT NULL,
+        order_id VARCHAR(64) NULL,
+        type ENUM('earn', 'redeem', 'admin_adjust') NOT NULL,
+        amount INT NOT NULL,
+        description VARCHAR(255) NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_gc_user (user_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `).catch(() => {});
+    gujjuCashSchemaEnsured = true;
+  } catch {
+    // ignore if DB offline
+  }
+}
+
+let couponRulesSchemaEnsured = false;
+export async function ensureCouponRulesSchema(): Promise<void> {
+  if (couponRulesSchemaEnsured) return;
+  try {
+    for (const sql of [
+      `ALTER TABLE coupons ADD COLUMN max_total_uses INT NULL`,
+      `ALTER TABLE coupons ADD COLUMN used_count INT NOT NULL DEFAULT 0`,
+      `ALTER TABLE coupons ADD COLUMN per_user_limit INT NOT NULL DEFAULT 1`,
+      `ALTER TABLE coupons ADD COLUMN first_order_only BOOLEAN NOT NULL DEFAULT FALSE`,
+      `ALTER TABLE coupons ADD COLUMN new_user_days INT NULL`,
+      `ALTER TABLE coupons ADD COLUMN max_discount_amount INT NULL`,
+    ]) {
+      await query<ResultSetHeader>(sql).catch(() => {});
+    }
+    await query<ResultSetHeader>(`
+      CREATE TABLE IF NOT EXISTS coupon_redemptions (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        coupon_code VARCHAR(50) NOT NULL,
+        user_id VARCHAR(64) NOT NULL,
+        order_id VARCHAR(64) NOT NULL,
+        discount_amount INT NOT NULL DEFAULT 0,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        INDEX idx_cr_code_user (coupon_code, user_id),
+        UNIQUE KEY uniq_cr_order (coupon_code, order_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `).catch(() => {});
+    couponRulesSchemaEnsured = true;
+  } catch {
+    // ignore if DB offline
+  }
+}
+
 function isValidMediaUrl(url: string): boolean {
   if (!url) return false;
   if (url.startsWith("data:") && url.length <= 510) return false;
@@ -99,6 +163,7 @@ function extractPaymentModesFromSpecs(rawSpecs: Record<string, string>): {
 export async function getDbProducts(): Promise<Product[]> {
   try {
     await ensureSellerPlansAndLogsTables();
+    await ensureGujjuCashSchema();
     const rows = await query<DbProductRow[]>(`
       SELECT 
         p.id,
@@ -111,6 +176,8 @@ export async function getDbProducts(): Promise<Product[]> {
         p.description,
         p.specs,
         p.tag,
+        COALESCE(p.gujju_cash_earn, 0) AS gujju_cash_earn,
+        COALESCE(p.gujju_cash_price, 0) AS gujju_cash_price,
         p.rating,
         p.reviews_count,
         s.id AS sku_id,
@@ -189,6 +256,8 @@ export async function getDbProducts(): Promise<Product[]> {
           ...(extracted.paymentModes ? { paymentModes: extracted.paymentModes } : {}),
           ...(extracted.whatsappNumber ? { whatsappNumber: extracted.whatsappNumber } : {}),
           ...(r["tag"] ? { tag: r["tag"] } : {}),
+          ...(Number(r["gujju_cash_earn"]) > 0 ? { gujjuCashEarn: Number(r["gujju_cash_earn"]) } : {}),
+          ...(Number(r["gujju_cash_price"]) > 0 ? { gujjuCashPrice: Number(r["gujju_cash_price"]) } : {}),
         };
         map.set(pid, product);
       }
@@ -286,6 +355,7 @@ export async function getDbProductById(id: string): Promise<Product | null> {
  */
 export async function getDbProductByIdAnyStatus(id: string): Promise<Product | null> {
   try {
+    await ensureGujjuCashSchema();
     const rows = await query<DbProductRow[]>(
       `SELECT 
         p.id,
@@ -298,6 +368,8 @@ export async function getDbProductByIdAnyStatus(id: string): Promise<Product | n
         p.description,
         p.specs,
         p.tag,
+        COALESCE(p.gujju_cash_earn, 0) AS gujju_cash_earn,
+        COALESCE(p.gujju_cash_price, 0) AS gujju_cash_price,
         p.rating,
         p.reviews_count,
         s.id AS sku_id,
@@ -411,6 +483,8 @@ export async function getDbProductByIdAnyStatus(id: string): Promise<Product | n
       ...(extracted.paymentModes ? { paymentModes: extracted.paymentModes } : {}),
       ...(extracted.whatsappNumber ? { whatsappNumber: extracted.whatsappNumber } : {}),
       ...(first["tag"] ? { tag: first["tag"] } : {}),
+      ...(Number(first["gujju_cash_earn"]) > 0 ? { gujjuCashEarn: Number(first["gujju_cash_earn"]) } : {}),
+      ...(Number(first["gujju_cash_price"]) > 0 ? { gujjuCashPrice: Number(first["gujju_cash_price"]) } : {}),
     };
   } catch (err) {
     console.error("[MySQL] getDbProductByIdAnyStatus error:", err);
@@ -563,43 +637,50 @@ export async function saveOrderToDb(order: {
   couponCode?: string | undefined;
   status: string;
   shippingMethod?: "standard" | "express" | undefined;
-  paymentMethod?: "card" | "upi" | "netbanking" | "cod" | undefined;
+  paymentMethod?: "card" | "upi" | "netbanking" | "cod" | "gujju_cash" | undefined;
+  gujjuCashUsed?: number | undefined;
   address: string;
   items: { id: string; qty: number; variant?: string | undefined }[];
-}): Promise<boolean> {
+}): Promise<{ success: boolean; gujjuCashEarned?: number; gujjuCashUsed?: number; gujjuCashBalance?: number; error?: string }> {
   try {
+    await ensureGujjuCashSchema();
     const userId = order.userId || "usr_customer_1";
-    const subtotal = order.subtotal || order.total;
-    const discount = order.discount || 0;
-    const shippingFee = order.shippingFee || 0;
+    const isGujjuCashPay = order.paymentMethod === "gujju_cash";
     const shippingMethod = order.shippingMethod || "standard";
     const paymentMethod = order.paymentMethod || "card";
 
-    // 1. Insert into orders table
-    await query<ResultSetHeader>(
-      `INSERT INTO orders 
-        (id, user_id, subtotal, discount, shipping_fee, total, coupon_code, status, shipping_method, payment_method, payment_status, delivery_address)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Paid', ?)
-       ON DUPLICATE KEY UPDATE status = VALUES(status)`,
-      [
-        order.id,
-        userId,
-        subtotal,
-        discount,
-        shippingFee,
-        order.total,
-        order.couponCode || null,
-        order.status,
-        shippingMethod,
-        paymentMethod,
-        order.address,
-      ],
+    // Idempotency guard: prevent duplicate order items, stock decrements, or Gujju Cash double-credits
+    const existingOrder = await query<RowDataPacket[]>(
+      `SELECT id, COALESCE(gujju_cash_earned, 0) AS gujju_cash_earned, COALESCE(gujju_cash_used, 0) AS gujju_cash_used
+       FROM orders WHERE id = ? LIMIT 1`,
+      [order.id],
     );
+    if (existingOrder.length > 0) {
+      return {
+        success: true,
+        gujjuCashEarned: Number(existingOrder[0]!["gujju_cash_earned"] || 0),
+        gujjuCashUsed: Number(existingOrder[0]!["gujju_cash_used"] || 0),
+      };
+    }
 
-    // 2. Insert order items & calculate vendor commissions & decrement matched SKU inventory
+    // Resolve authoritative product SKUs, prices, stock, and Gujju Cash rules from MySQL
+    const resolvedItems: {
+      item: { id: string; qty: number; variant?: string | undefined };
+      vendorId: string;
+      prodName: string;
+      skuId: string;
+      hasDbSku: boolean;
+      unitPrice: number;
+      commissionRate: number;
+      earnPerUnit: number;
+      gcPricePerUnit: number;
+    }[] = [];
+
     for (const item of order.items) {
       const prodRows = await query<RowDataPacket[]>(
-        `SELECT p.name, p.vendor_id, COALESCE(v.commission_rate, c.commission_rate, 10.00) AS commission_rate,
+        `SELECT p.name, p.vendor_id, COALESCE(p.gujju_cash_earn, 0) AS gujju_cash_earn,
+                COALESCE(p.gujju_cash_price, 0) AS gujju_cash_price,
+                COALESCE(v.commission_rate, c.commission_rate, 10.00) AS commission_rate,
                 s.id AS sku_id, s.price, s.stock_quantity, s.color, s.size
          FROM products p
          LEFT JOIN vendors v ON p.vendor_id = v.id
@@ -610,7 +691,6 @@ export async function saveOrderToDb(order: {
         [item.id],
       );
 
-      // Match SKU by variant string ("Color / Size", "Color", or "Size") if provided
       const matchedSku =
         (item.variant
           ? prodRows.find((r) => {
@@ -619,17 +699,146 @@ export async function saveOrderToDb(order: {
             })
           : undefined) || prodRows[0];
 
-      const vendorId = matchedSku ? matchedSku["vendor_id"] : "nexora";
-      const prodName = matchedSku ? matchedSku["name"] : item.id;
-      const skuId = matchedSku && matchedSku["sku_id"] ? matchedSku["sku_id"] : `sku_${item.id}`;
-      const unitPrice =
-        matchedSku && matchedSku["price"] != null
-          ? Number(matchedSku["price"])
-          : Math.round(order.total / Math.max(1, order.items.length));
-      const commissionRate = matchedSku ? Number(matchedSku["commission_rate"]) : 10.0;
-      const itemTotal = unitPrice * item.qty;
-      const commissionAmount = Math.round((itemTotal * commissionRate) / 100);
+      if (matchedSku && matchedSku["sku_id"]) {
+        const availableStock = Number(matchedSku["stock_quantity"] || 0);
+        if (availableStock < item.qty) {
+          return {
+            success: false,
+            error: `"${matchedSku["name"]}" only has ${availableStock} unit(s) left in stock.`,
+          };
+        }
+      }
+
+      const gcPricePerUnit = Number(matchedSku?.["gujju_cash_price"] || 0);
+      if (isGujjuCashPay && gcPricePerUnit <= 0) {
+        return {
+          success: false,
+          error: `"${matchedSku?.["name"] || item.id}" cannot be purchased with Gujju Cash.`,
+        };
+      }
+
+      resolvedItems.push({
+        item,
+        vendorId: matchedSku ? String(matchedSku["vendor_id"]) : "nexora",
+        prodName: matchedSku ? String(matchedSku["name"]) : item.id,
+        skuId: matchedSku && matchedSku["sku_id"] ? String(matchedSku["sku_id"]) : `sku_${item.id}`,
+        hasDbSku: Boolean(matchedSku && matchedSku["sku_id"]),
+        unitPrice: isGujjuCashPay
+          ? 0
+          : matchedSku && matchedSku["price"] != null
+            ? Number(matchedSku["price"])
+            : Math.round((order.subtotal || order.total) / Math.max(1, order.items.length)),
+        commissionRate: matchedSku ? Number(matchedSku["commission_rate"]) : 10.0,
+        earnPerUnit: Number(matchedSku?.["gujju_cash_earn"] || 0),
+        gcPricePerUnit,
+      });
+    }
+
+    let requiredGujjuCash = 0;
+    if (isGujjuCashPay) {
+      if (!order.userId || order.userId === "usr_demo_01") {
+        return { success: false, error: "Please sign in with your account to pay using Gujju Cash." };
+      }
+      requiredGujjuCash = resolvedItems.reduce(
+        (sum, r) => sum + r.gcPricePerUnit * r.item.qty,
+        0,
+      );
+      const deductRes = await query<ResultSetHeader>(
+        `UPDATE users SET gujju_cash = gujju_cash - ? WHERE id = ? AND gujju_cash >= ?`,
+        [requiredGujjuCash, userId, requiredGujjuCash],
+      );
+      if (deductRes.affectedRows === 0) {
+        const [uRow] = await query<RowDataPacket[]>(
+          `SELECT COALESCE(gujju_cash, 0) AS gujju_cash FROM users WHERE id = ? LIMIT 1`,
+          [userId],
+        );
+        const userBal = Number(uRow?.["gujju_cash"] || 0);
+        return {
+          success: false,
+          error: `Insufficient Gujju Cash balance (${userBal.toLocaleString("en-IN")} available, ${requiredGujjuCash.toLocaleString("en-IN")} required).`,
+        };
+      }
+    }
+
+    // Server-authoritative subtotal, coupon discount, shipping & total
+    const subtotal = isGujjuCashPay
+      ? 0
+      : resolvedItems.reduce((sum, r) => sum + r.unitPrice * r.item.qty, 0);
+
+    let discount = 0;
+    let appliedCoupon: string | null = null;
+    if (!isGujjuCashPay && order.couponCode?.trim()) {
+      const dbCoupon = await validateCouponInDb(order.couponCode.trim(), subtotal, order.userId);
+      if (dbCoupon && dbCoupon.valid) {
+        const rawDisc = Math.round((subtotal * dbCoupon.pct) / 100);
+        discount =
+          dbCoupon.maxDiscountAmount && dbCoupon.maxDiscountAmount > 0
+            ? Math.min(rawDisc, dbCoupon.maxDiscountAmount)
+            : rawDisc;
+        appliedCoupon = dbCoupon.code;
+      } else if (dbCoupon === null) {
+        // Fallback only if coupons table query failed
+        const fallbackMap: Record<string, { pct: number; min: number }> = {
+          NEXORA10: { pct: 10, min: 0 },
+          LUXE20: { pct: 20, min: 20000 },
+        };
+        const fb = fallbackMap[order.couponCode.trim().toUpperCase()];
+        if (fb && subtotal >= fb.min) {
+          discount = Math.round((subtotal * fb.pct) / 100);
+          appliedCoupon = order.couponCode.trim().toUpperCase();
+        }
+      }
+    }
+
+    const afterDiscount = Math.max(0, subtotal - discount);
+    const shippingFee = isGujjuCashPay
+      ? 0
+      : subtotal === 0
+        ? 0
+        : shippingMethod === "express"
+          ? 249
+          : afterDiscount >= 999
+            ? 0
+            : 99;
+    const finalTotal = isGujjuCashPay ? 0 : afterDiscount + shippingFee;
+    const paymentStatus = paymentMethod === "cod" ? "Pending" : "Paid";
+
+    // 1. Insert into orders table
+    await query<ResultSetHeader>(
+      `INSERT INTO orders 
+        (id, user_id, subtotal, discount, shipping_fee, total, coupon_code, status, shipping_method, payment_method, payment_status, delivery_address, gujju_cash_used, gujju_cash_earned)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+      [
+        order.id,
+        userId,
+        subtotal,
+        discount,
+        shippingFee,
+        finalTotal,
+        appliedCoupon,
+        order.status,
+        shippingMethod,
+        paymentMethod,
+        paymentStatus,
+        order.address,
+        requiredGujjuCash,
+      ],
+    );
+
+    let totalGujjuCashEarned = 0;
+    const earnedItemsSummary: { name: string; qty: number; earned: number }[] = [];
+
+    // 2. Insert order items & calculate vendor commissions & decrement matched SKU inventory
+    for (const r of resolvedItems) {
+      const itemTotal = r.unitPrice * r.item.qty;
+      const commissionAmount = Math.round((itemTotal * r.commissionRate) / 100);
       const vendorPayable = itemTotal - commissionAmount;
+
+      if (!isGujjuCashPay && r.earnPerUnit > 0) {
+        const lineEarned = r.earnPerUnit * r.item.qty;
+        totalGujjuCashEarned += lineEarned;
+        earnedItemsSummary.push({ name: r.prodName, qty: r.item.qty, earned: lineEarned });
+      }
 
       await query<ResultSetHeader>(
         `INSERT INTO order_items 
@@ -637,34 +846,121 @@ export async function saveOrderToDb(order: {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'Processing')`,
         [
           order.id,
-          vendorId,
-          item.id,
-          skuId,
-          prodName,
-          item.variant || null,
-          unitPrice,
-          item.qty,
-          commissionRate,
+          r.vendorId,
+          r.item.id,
+          r.skuId,
+          r.prodName,
+          r.item.variant || null,
+          r.unitPrice,
+          r.item.qty,
+          r.commissionRate,
           commissionAmount,
           vendorPayable,
         ],
       );
 
       // 3. Decrement inventory only for the matched SKU
-      if (matchedSku && matchedSku["sku_id"]) {
+      if (r.hasDbSku) {
         await query<ResultSetHeader>(
           `UPDATE product_skus 
            SET stock_quantity = GREATEST(0, stock_quantity - ?) 
            WHERE id = ?`,
-          [item.qty, skuId],
+          [r.item.qty, r.skuId],
         );
       }
     }
 
-    return true;
+    // 3b. Record coupon usage & atomic increment
+    if (appliedCoupon) {
+      await ensureCouponRulesSchema();
+      await query<ResultSetHeader>(
+        `UPDATE coupons SET used_count = COALESCE(used_count, 0) + 1
+         WHERE code = ? AND (max_total_uses IS NULL OR COALESCE(used_count, 0) < max_total_uses)`,
+        [appliedCoupon],
+      ).catch(() => {});
+      await query<ResultSetHeader>(
+        `INSERT IGNORE INTO coupon_redemptions (coupon_code, user_id, order_id, discount_amount)
+         VALUES (?, ?, ?, ?)`,
+        [appliedCoupon, userId, order.id, discount],
+      ).catch(() => {});
+    }
+
+    // 4. Record Gujju Cash redeem or earn + send reward email
+    let updatedBalance: number | undefined;
+    if (isGujjuCashPay && requiredGujjuCash > 0) {
+      await query<ResultSetHeader>(
+        `INSERT INTO gujju_cash_transactions (user_id, order_id, type, amount, description)
+         VALUES (?, ?, 'redeem', ?, ?)`,
+        [userId, order.id, -requiredGujjuCash, `Redeemed for Order ${order.id}`],
+      ).catch(() => {});
+      const [balRow] = await query<RowDataPacket[]>(
+        `SELECT COALESCE(gujju_cash, 0) AS gujju_cash FROM users WHERE id = ? LIMIT 1`,
+        [userId],
+      );
+      updatedBalance = Number(balRow?.["gujju_cash"] || 0);
+    } else if (totalGujjuCashEarned > 0 && order.userId && order.userId !== "usr_demo_01") {
+      await query<ResultSetHeader>(
+        `UPDATE orders SET gujju_cash_earned = ? WHERE id = ?`,
+        [totalGujjuCashEarned, order.id],
+      ).catch(() => {});
+      await query<ResultSetHeader>(
+        `UPDATE users SET gujju_cash = COALESCE(gujju_cash, 0) + ? WHERE id = ?`,
+        [totalGujjuCashEarned, userId],
+      );
+      await query<ResultSetHeader>(
+        `INSERT INTO gujju_cash_transactions (user_id, order_id, type, amount, description)
+         VALUES (?, ?, 'earn', ?, ?)`,
+        [userId, order.id, totalGujjuCashEarned, `Earned from Order ${order.id}`],
+      ).catch(() => {});
+
+      const [userRow] = await query<RowDataPacket[]>(
+        `SELECT email, full_name, COALESCE(gujju_cash, 0) AS gujju_cash FROM users WHERE id = ? LIMIT 1`,
+        [userId],
+      );
+      if (userRow) {
+        updatedBalance = Number(userRow["gujju_cash"] || 0);
+        const customerEmail = String(userRow["email"] || "").trim();
+        const customerName = String(userRow["full_name"] || "Customer");
+        if (customerEmail) {
+          const itemsHtml = earnedItemsSummary
+            .map(
+              (x) =>
+                `<li style="margin:4px 0;">${x.name} × ${x.qty} — <strong>+${x.earned.toLocaleString("en-IN")} Gujju Cash</strong></li>`,
+            )
+            .join("");
+          void sendTransactionalEmail({
+            to: customerEmail,
+            subject: `You earned ${totalGujjuCashEarned.toLocaleString("en-IN")} Gujju Cash! — Gujju ni Dukan`,
+            html: `
+              <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;border:1px solid #e5e7eb;border-radius:16px;">
+                <h2 style="margin:0 0 8px;color:#0d1b33;">Congratulations, ${customerName}!</h2>
+                <p style="margin:0 0 16px;color:#374151;font-size:15px;">
+                  You won <strong style="color:#b45309;">${totalGujjuCashEarned.toLocaleString("en-IN")} Gujju Cash</strong> on your order <strong>${order.id}</strong>!
+                </p>
+                <ul style="padding-left:18px;color:#374151;font-size:14px;">${itemsHtml}</ul>
+                <div style="margin-top:18px;padding:14px 16px;background:#faf6ef;border-radius:12px;border:1px solid #e7be96;">
+                  <div style="font-size:12px;color:#6b7280;text-transform:uppercase;letter-spacing:0.06em;">Your Updated Gujju Cash Balance</div>
+                  <div style="font-size:22px;font-weight:700;color:#0d1b33;margin-top:4px;">${updatedBalance.toLocaleString("en-IN")} Gujju Cash</div>
+                </div>
+                <p style="margin:18px 0 0;color:#6b7280;font-size:13px;">
+                  Use your Gujju Cash on Gujju ni Dukan to buy eligible products directly!
+                </p>
+              </div>
+            `,
+          });
+        }
+      }
+    }
+
+    return {
+      success: true,
+      gujjuCashEarned: totalGujjuCashEarned,
+      gujjuCashUsed: requiredGujjuCash,
+      ...(updatedBalance !== undefined ? { gujjuCashBalance: updatedBalance } : {}),
+    };
   } catch (error) {
     console.warn("[MySQL] saveOrderToDb failed:", (error as Error).message);
-    return false;
+    return { success: false, error: (error as Error).message };
   }
 }
 
@@ -1215,6 +1511,8 @@ export async function createVendorProduct(data: {
   specs?: Record<string, string> | undefined;
   tag?: string | undefined;
   status?: "Active" | "Draft" | undefined;
+  gujjuCashEarn?: number | undefined;
+  gujjuCashPrice?: number | undefined;
 }): Promise<{ success: boolean; productId?: string; error?: string }> {
   try {
     const isAdminStore =
@@ -1241,6 +1539,7 @@ export async function createVendorProduct(data: {
       }
     }
     await ensureMediaColumns();
+    await ensureGujjuCashSchema();
     const slug = data.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
     const productId = `${slug || "prod"}-${Math.floor(1000 + Math.random() * 9000)}`;
     const brand = data.brand || "Nexora Exclusive";
@@ -1255,9 +1554,11 @@ export async function createVendorProduct(data: {
     const specsJson = data.specs && Object.keys(data.specs).length > 0 ? JSON.stringify(data.specs) : null;
 
     // 1. Insert product
+    const gcEarn = Math.max(0, Math.round(Number(data.gujjuCashEarn) || 0));
+    const gcPrice = Math.max(0, Math.round(Number(data.gujjuCashPrice) || 0));
     await query<ResultSetHeader>(
-      `INSERT INTO products (id, vendor_id, category_id, name, slug, brand, description, specs, tag, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO products (id, vendor_id, category_id, name, slug, brand, description, specs, tag, status, gujju_cash_earn, gujju_cash_price)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         productId,
         data.vendorId,
@@ -1269,6 +1570,8 @@ export async function createVendorProduct(data: {
         specsJson,
         data.tag?.trim() || null,
         status,
+        gcEarn,
+        gcPrice,
       ],
     );
 
@@ -1571,6 +1874,8 @@ export interface AdminProductRecord {
   stock: number;
   status: string;
   image: string | null;
+  gujjuCashEarn?: number;
+  gujjuCashPrice?: number;
   createdAt?: string;
 }
 
@@ -1588,6 +1893,12 @@ export interface AdminCouponRecord {
   label: string;
   active: boolean;
   expiresAt?: string | null;
+  maxTotalUses?: number | null;
+  usedCount?: number;
+  perUserLimit?: number;
+  firstOrderOnly?: boolean;
+  newUserDays?: number | null;
+  maxDiscountAmount?: number | null;
 }
 
 export interface AdminCategoryRecord {
@@ -1615,6 +1926,7 @@ export interface AdminMonthlyRevenue {
  */
 export async function getAllAdminProductsInDb(): Promise<AdminProductRecord[]> {
   try {
+    await ensureGujjuCashSchema();
     const prodRows = await query<RowDataPacket[]>(`
       SELECT 
         p.id,
@@ -1625,6 +1937,8 @@ export async function getAllAdminProductsInDb(): Promise<AdminProductRecord[]> {
         p.category_id AS category,
         p.description,
         p.tag,
+        COALESCE(p.gujju_cash_earn, 0) AS gujju_cash_earn,
+        COALESCE(p.gujju_cash_price, 0) AS gujju_cash_price,
         COALESCE(sk.min_price, 0) AS price,
         COALESCE(sk.max_mrp, 0) AS mrp,
         COALESCE(sk.total_stock, 0) AS stock,
@@ -1658,6 +1972,8 @@ export async function getAllAdminProductsInDb(): Promise<AdminProductRecord[]> {
       stock: Number(r["stock"]),
       status: String(r["status"]),
       image: r["image"] ? String(r["image"]) : null,
+      gujjuCashEarn: Number(r["gujju_cash_earn"] || 0),
+      gujjuCashPrice: Number(r["gujju_cash_price"] || 0),
       createdAt: r["created_at"] ? String(r["created_at"]) : "",
     }));
   } catch (error) {
@@ -1923,8 +2239,13 @@ export async function getAdminConsoleData(): Promise<{
     }));
 
     // 8. Fetch coupons
+    await ensureCouponRulesSchema();
     const couponRows = await query<RowDataPacket[]>(`
-      SELECT code, pct, min_spend, label, is_active, DATE_FORMAT(expires_at, '%Y-%m-%d') AS expires_at
+      SELECT code, pct, min_spend, label, is_active, DATE_FORMAT(expires_at, '%Y-%m-%d') AS expires_at,
+             max_total_uses, COALESCE(used_count, 0) AS used_count,
+             COALESCE(per_user_limit, 1) AS per_user_limit,
+             COALESCE(first_order_only, 0) AS first_order_only,
+             new_user_days, max_discount_amount
       FROM coupons
       ORDER BY code ASC
     `);
@@ -1935,6 +2256,12 @@ export async function getAdminConsoleData(): Promise<{
       label: String(r["label"]),
       active: r["is_active"] === 1,
       expiresAt: r["expires_at"] ? String(r["expires_at"]) : null,
+      maxTotalUses: r["max_total_uses"] != null ? Number(r["max_total_uses"]) : null,
+      usedCount: Number(r["used_count"] || 0),
+      perUserLimit: Number(r["per_user_limit"] ?? 1),
+      firstOrderOnly: Boolean(r["first_order_only"]),
+      newUserDays: r["new_user_days"] != null ? Number(r["new_user_days"]) : null,
+      maxDiscountAmount: r["max_discount_amount"] != null ? Number(r["max_discount_amount"]) : null,
     }));
 
     // 9. Fetch categories with product counts
@@ -2516,11 +2843,23 @@ export async function getUserOrders(userId: string): Promise<UserOrderRecord[]> 
 export async function validateCouponInDb(
   code: string,
   subtotal: number,
-): Promise<{ valid: boolean; code: string; pct: number; min: number; label: string } | null> {
+  userId?: string,
+): Promise<{
+  valid: boolean;
+  code: string;
+  pct: number;
+  min: number;
+  label: string;
+  maxDiscountAmount?: number | null;
+} | null> {
   try {
+    await ensureCouponRulesSchema();
     const clean = code.trim().toUpperCase();
     const rows = await query<RowDataPacket[]>(
-      `SELECT code, pct, min_spend, label
+      `SELECT code, pct, min_spend, label, max_total_uses, COALESCE(used_count, 0) AS used_count,
+              COALESCE(per_user_limit, 1) AS per_user_limit,
+              COALESCE(first_order_only, 0) AS first_order_only,
+              new_user_days, max_discount_amount
        FROM coupons
        WHERE code = ? AND is_active = 1 AND (expires_at IS NULL OR expires_at > NOW())
        LIMIT 1`,
@@ -2533,12 +2872,108 @@ export async function validateCouponInDb(
     const min = Number(r["min_spend"]) || 0;
     const pct = Number(r["pct"]) || 0;
     const label = String(r["label"] || `${pct}% off`);
+    const maxTotalUses = r["max_total_uses"] != null ? Number(r["max_total_uses"]) : null;
+    const usedCount = Number(r["used_count"] || 0);
+    const perUserLimit = Number(r["per_user_limit"] ?? 1);
+    const firstOrderOnly = Boolean(r["first_order_only"]);
+    const newUserDays = r["new_user_days"] != null ? Number(r["new_user_days"]) : null;
+    const maxDiscountAmount = r["max_discount_amount"] != null ? Number(r["max_discount_amount"]) : null;
+
+    if (subtotal < min) {
+      return {
+        valid: false,
+        code: String(r["code"]),
+        pct,
+        min,
+        label: `Minimum spend ₹${min.toLocaleString("en-IN")} required`,
+        maxDiscountAmount,
+      };
+    }
+
+    if (maxTotalUses !== null && usedCount >= maxTotalUses) {
+      return {
+        valid: false,
+        code: String(r["code"]),
+        pct,
+        min,
+        label: `Coupon usage limit reached (${maxTotalUses}/${maxTotalUses} claimed)`,
+        maxDiscountAmount,
+      };
+    }
+
+    const isRealUser = Boolean(userId && userId !== "usr_demo_01");
+    if ((firstOrderOnly || newUserDays !== null || perUserLimit > 0) && !isRealUser) {
+      return {
+        valid: false,
+        code: String(r["code"]),
+        pct,
+        min,
+        label: "Please sign in with your account to use this promotional coupon",
+        maxDiscountAmount,
+      };
+    }
+
+    if (isRealUser && userId) {
+      if (perUserLimit > 0) {
+        const [uUseRow] = await query<RowDataPacket[]>(
+          `SELECT COUNT(*) AS cnt FROM coupon_redemptions WHERE coupon_code = ? AND user_id = ?`,
+          [clean, userId],
+        );
+        const userUsed = Number(uUseRow?.["cnt"] || 0);
+        if (userUsed >= perUserLimit) {
+          return {
+            valid: false,
+            code: String(r["code"]),
+            pct,
+            min,
+            label: `You have already used this coupon (${userUsed}/${perUserLimit} limit)`,
+            maxDiscountAmount,
+          };
+        }
+      }
+
+      if (firstOrderOnly) {
+        const [ordRow] = await query<RowDataPacket[]>(
+          `SELECT COUNT(*) AS cnt FROM orders WHERE user_id = ? AND status != 'Cancelled'`,
+          [userId],
+        );
+        if (Number(ordRow?.["cnt"] || 0) > 0) {
+          return {
+            valid: false,
+            code: String(r["code"]),
+            pct,
+            min,
+            label: "Valid only for first-time orders (new customers)",
+            maxDiscountAmount,
+          };
+        }
+      }
+
+      if (newUserDays !== null && newUserDays > 0) {
+        const [ageRow] = await query<RowDataPacket[]>(
+          `SELECT id FROM users WHERE id = ? AND created_at >= DATE_SUB(NOW(), INTERVAL ? DAY) LIMIT 1`,
+          [userId, newUserDays],
+        );
+        if (!ageRow) {
+          return {
+            valid: false,
+            code: String(r["code"]),
+            pct,
+            min,
+            label: `Only valid for accounts registered within the last ${newUserDays} day(s)`,
+            maxDiscountAmount,
+          };
+        }
+      }
+    }
+
     return {
-      valid: subtotal >= min,
+      valid: true,
       code: String(r["code"]),
       pct,
       min,
-      label: subtotal >= min ? label : `Minimum spend ₹${min.toLocaleString("en-IN")} required`,
+      label,
+      maxDiscountAmount,
     };
   } catch {
     return null;
@@ -2892,6 +3327,8 @@ export async function updateAdminProductInDb(
     image?: string | undefined;
     images?: string[] | undefined;
     tag?: string | undefined;
+    gujjuCashEarn?: number | undefined;
+    gujjuCashPrice?: number | undefined;
     specs?: Record<string, string> | undefined;
     variants?:
       | {
@@ -2909,6 +3346,7 @@ export async function updateAdminProductInDb(
   },
 ): Promise<boolean> {
   try {
+    await ensureGujjuCashSchema();
     const prodSets = ["name = ?", "status = ?"];
     const prodVals: (string | number | null)[] = [data.name.trim(), data.status];
     if (data.description !== undefined) {
@@ -2922,6 +3360,14 @@ export async function updateAdminProductInDb(
     if (data.tag !== undefined) {
       prodSets.push("tag = ?");
       prodVals.push(data.tag.trim() || null);
+    }
+    if (data.gujjuCashEarn !== undefined) {
+      prodSets.push("gujju_cash_earn = ?");
+      prodVals.push(Math.max(0, Math.round(Number(data.gujjuCashEarn) || 0)));
+    }
+    if (data.gujjuCashPrice !== undefined) {
+      prodSets.push("gujju_cash_price = ?");
+      prodVals.push(Math.max(0, Math.round(Number(data.gujjuCashPrice) || 0)));
     }
     if (data.specs !== undefined) {
       prodSets.push("specs = ?");
@@ -3136,14 +3582,59 @@ export async function createCouponInDb(data: {
   minSpend: number;
   label: string;
   expiresAt?: string | undefined;
+  maxTotalUses?: number | null | undefined;
+  perUserLimit?: number | undefined;
+  firstOrderOnly?: boolean | undefined;
+  newUserDays?: number | null | undefined;
+  maxDiscountAmount?: number | null | undefined;
 }): Promise<{ success: boolean; error?: string }> {
   try {
+    await ensureCouponRulesSchema();
     const code = data.code.trim().toUpperCase();
+    const maxTotal =
+      data.maxTotalUses !== undefined && data.maxTotalUses !== null && data.maxTotalUses > 0
+        ? Math.round(data.maxTotalUses)
+        : null;
+    const perUser =
+      data.perUserLimit !== undefined ? Math.max(0, Math.round(data.perUserLimit)) : 1;
+    const firstOnly = Boolean(data.firstOrderOnly);
+    const newDays =
+      data.newUserDays !== undefined && data.newUserDays !== null && data.newUserDays > 0
+        ? Math.round(data.newUserDays)
+        : null;
+    const maxDisc =
+      data.maxDiscountAmount !== undefined &&
+      data.maxDiscountAmount !== null &&
+      data.maxDiscountAmount > 0
+        ? Math.round(data.maxDiscountAmount)
+        : null;
+
     await query<ResultSetHeader>(
-      `INSERT INTO coupons (code, pct, min_spend, label, is_active, expires_at)
-       VALUES (?, ?, ?, ?, 1, ?)
-       ON DUPLICATE KEY UPDATE pct = VALUES(pct), min_spend = VALUES(min_spend), label = VALUES(label), is_active = 1, expires_at = VALUES(expires_at)`,
-      [code, data.pct, data.minSpend, data.label.trim(), data.expiresAt || null],
+      `INSERT INTO coupons (code, pct, min_spend, label, is_active, expires_at, max_total_uses, per_user_limit, first_order_only, new_user_days, max_discount_amount)
+       VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE
+         pct = VALUES(pct),
+         min_spend = VALUES(min_spend),
+         label = VALUES(label),
+         is_active = 1,
+         expires_at = VALUES(expires_at),
+         max_total_uses = VALUES(max_total_uses),
+         per_user_limit = VALUES(per_user_limit),
+         first_order_only = VALUES(first_order_only),
+         new_user_days = VALUES(new_user_days),
+         max_discount_amount = VALUES(max_discount_amount)`,
+      [
+        code,
+        data.pct,
+        data.minSpend,
+        data.label.trim(),
+        data.expiresAt || null,
+        maxTotal,
+        perUser,
+        firstOnly ? 1 : 0,
+        newDays,
+        maxDisc,
+      ],
     );
     return { success: true };
   } catch (error) {

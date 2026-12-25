@@ -109,7 +109,8 @@ const submitOrderSchema = z.object({
   couponCode: z.string().max(50).optional(),
   status: z.string().min(1).max(32),
   shippingMethod: z.enum(["standard", "express"]).optional(),
-  paymentMethod: z.enum(["card", "upi", "netbanking", "cod"]).optional(),
+  paymentMethod: z.enum(["card", "upi", "netbanking", "cod", "gujju_cash"]).optional(),
+  gujjuCashUsed: z.number().nonnegative().optional(),
   address: z.string().min(3).max(500),
   items: z
     .array(
@@ -321,6 +322,8 @@ const createProductSchema = z.object({
   specs: z.record(z.string(), z.string()).optional(),
   tag: z.string().trim().max(50).optional(),
   status: z.enum(["Active", "Draft"]).optional(),
+  gujjuCashEarn: z.number().nonnegative().optional(),
+  gujjuCashPrice: z.number().nonnegative().optional(),
 });
 
 export const createVendorProductFn = createServerFn({ method: "POST" })
@@ -398,16 +401,22 @@ export const getUserOrdersFn = createServerFn({ method: "GET" })
   });
 
 export const validateCouponFn = createServerFn({ method: "POST" })
-  .validator((data: { code: string; subtotal: number }) =>
-    z.object({ code: z.string().trim().min(1).max(50), subtotal: z.number().nonnegative() }).parse(data),
+  .validator((data: { code: string; subtotal: number; userId?: string }) =>
+    z
+      .object({
+        code: z.string().trim().min(1).max(50),
+        subtotal: z.number().nonnegative(),
+        userId: z.string().max(64).optional(),
+      })
+      .parse(data),
   )
   .handler(async ({ data }) => {
-    const dbRes = await validateCouponInDb(data.code, data.subtotal);
+    const dbRes = await validateCouponInDb(data.code, data.subtotal, data.userId);
     if (dbRes !== null) return dbRes;
     const clean = data.code.trim().toUpperCase();
     const fallback = COUPONS[clean];
     if (!fallback) {
-      return { valid: false, code: clean, pct: 0, min: 0, label: "Invalid coupon code" };
+      return { valid: false, code: clean, pct: 0, min: 0, label: "Invalid coupon code", maxDiscountAmount: null };
     }
     return {
       valid: data.subtotal >= fallback.min,
@@ -418,6 +427,7 @@ export const validateCouponFn = createServerFn({ method: "POST" })
         data.subtotal >= fallback.min
           ? fallback.label
           : `Minimum spend ₹${fallback.min.toLocaleString("en-IN")} required`,
+      maxDiscountAmount: null,
     };
   });
 
@@ -547,6 +557,8 @@ export const updateAdminProductFn = createServerFn({ method: "POST" })
       image?: string;
       images?: string[];
       tag?: string;
+      gujjuCashEarn?: number;
+      gujjuCashPrice?: number;
       specs?: Record<string, string>;
       variants?: {
         skuCode?: string;
@@ -573,6 +585,8 @@ export const updateAdminProductFn = createServerFn({ method: "POST" })
           image: z.string().max(2_000_000).optional(),
           images: z.array(z.string().max(2_000_000)).max(30).optional(),
           tag: z.string().max(80).optional(),
+          gujjuCashEarn: z.number().nonnegative().optional(),
+          gujjuCashPrice: z.number().nonnegative().optional(),
           specs: z.record(z.string(), z.string()).optional(),
           variants: z
             .array(
@@ -626,7 +640,18 @@ export const updateAdminPaymentStatusFn = createServerFn({ method: "POST" })
 
 export const createCouponFn = createServerFn({ method: "POST" })
   .validator(
-    (data: { code: string; pct: number; minSpend: number; label: string; expiresAt?: string }) =>
+    (data: {
+      code: string;
+      pct: number;
+      minSpend: number;
+      label: string;
+      expiresAt?: string;
+      maxTotalUses?: number | null;
+      perUserLimit?: number;
+      firstOrderOnly?: boolean;
+      newUserDays?: number | null;
+      maxDiscountAmount?: number | null;
+    }) =>
       z
         .object({
           code: z.string().trim().min(2).max(50),
@@ -634,6 +659,11 @@ export const createCouponFn = createServerFn({ method: "POST" })
           minSpend: z.number().nonnegative(),
           label: z.string().trim().min(2).max(255),
           expiresAt: z.string().optional(),
+          maxTotalUses: z.number().int().positive().nullable().optional(),
+          perUserLimit: z.number().int().min(0).max(100).optional(),
+          firstOrderOnly: z.boolean().optional(),
+          newUserDays: z.number().int().positive().nullable().optional(),
+          maxDiscountAmount: z.number().int().positive().nullable().optional(),
         })
         .parse(data),
   )

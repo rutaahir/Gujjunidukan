@@ -611,11 +611,53 @@ function ProductPage() {
                 </span>
               )}
               {allowWhatsapp && (
-                <span className="rounded-full border border-[#25D366]/40 bg-[#25D366]/10 px-2.5 py-0.5 text-[#128C7E]">
+                <span className="rounded-full border-[#25D366]/40 border bg-[#25D366]/10 px-2.5 py-0.5 text-[#128C7E]">
                   ✓ WhatsApp Inquiry
                 </span>
               )}
+              {(p.gujjuCashEarn ?? 0) > 0 && (
+                <span className="rounded-full border border-amber-400/50 bg-amber-500/10 px-2.5 py-0.5 text-amber-800 dark:text-amber-300">
+                  🪙 Earn +{((p.gujjuCashEarn ?? 0) * qty).toLocaleString("en-IN")} Gujju Cash
+                </span>
+              )}
             </div>
+
+            {(p.gujjuCashPrice ?? 0) > 0 && !isWhatsappOnly && (() => {
+              const neededGc = (p.gujjuCashPrice ?? 0) * qty;
+              const hasEnoughGc = Boolean(
+                user && user.id !== "usr_demo_01" && (user.gujjuCash ?? 0) >= neededGc,
+              );
+              return (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/50 bg-amber-500/10 px-4 py-3">
+                  <div>
+                    <p className="text-xs font-bold text-amber-900 dark:text-amber-200">
+                      🪙 Buy with {neededGc.toLocaleString("en-IN")} Gujju Cash
+                    </p>
+                    <p className="text-[11px] text-amber-800/80 dark:text-amber-300/80">
+                      Your balance: {(user?.gujjuCash ?? 0).toLocaleString("en-IN")} Gujju Cash
+                      {!hasEnoughGc && ` · Need ${(neededGc - (user?.gujjuCash ?? 0)).toLocaleString("en-IN")} more`}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={out || !hasEnoughGc}
+                    onClick={() => {
+                      if (!hasEnoughGc || out) return;
+                      useStore.getState().add(p.id, qty, variant, activeStock);
+                      navigate({ to: "/checkout" });
+                    }}
+                    className={cn(
+                      "rounded-full bg-amber-500 px-4 py-2 text-xs font-bold text-navy shadow-sm transition",
+                      out || !hasEnoughGc
+                        ? "cursor-not-allowed opacity-45 blur-[0.6px] select-none"
+                        : "hover:bg-amber-400",
+                    )}
+                  >
+                    Buy with Gujju Cash
+                  </button>
+                </div>
+              );
+            })()}
           </div>
           <p
             className={cn(

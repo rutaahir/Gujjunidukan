@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { motion } from "framer-motion";
-import { X } from "lucide-react";
+import { MessageCircle, X } from "lucide-react";
 import { toast } from "sonner";
 import { discount, inr, type Product } from "@/lib/data";
 import { resolveImg } from "@/lib/images";
@@ -54,17 +54,31 @@ export function QuickView({ product, onClose }: { product: Product; onClose: () 
           </div>
           <p className="mt-4 text-sm text-muted-foreground">{product.description}</p>
           <div className="mt-6 flex gap-3">
-            <button
-              disabled={product.stock === 0}
-              onClick={() => {
-                useStore.getState().add(product.id, 1, product.colors[0]);
-                toast.success("Added to bag");
-                onClose();
-              }}
-              className="flex-1 rounded-full bg-gold-gradient py-3 text-sm font-semibold text-gold-foreground shadow-gold disabled:opacity-50"
-            >
-              {product.stock === 0 ? "Sold out" : "Add to bag"}
-            </button>
+            {product.paymentModes?.includes("whatsapp") &&
+            !product.paymentModes?.includes("online") &&
+            !product.paymentModes?.includes("cod") ? (
+              <Link
+                to="/product/$id"
+                params={{ id: product.id }}
+                onClick={onClose}
+                className="inline-flex flex-1 items-center justify-center gap-2 rounded-full bg-[#25D366] py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-[#1fb857]"
+              >
+                <MessageCircle className="h-4 w-4" />
+                Inquire on WhatsApp
+              </Link>
+            ) : (
+              <button
+                disabled={product.stock === 0}
+                onClick={() => {
+                  useStore.getState().add(product.id, 1, product.colors[0]);
+                  toast.success("Added to bag");
+                  onClose();
+                }}
+                className="flex-1 rounded-full bg-gold-gradient py-3 text-sm font-semibold text-gold-foreground shadow-gold disabled:opacity-50"
+              >
+                {product.stock === 0 ? "Sold out" : "Add to bag"}
+              </button>
+            )}
             <Link
               to="/product/$id"
               params={{ id: product.id }}

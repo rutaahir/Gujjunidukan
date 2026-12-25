@@ -325,12 +325,12 @@ function Shop() {
     <div className="w-full px-4 pt-24 md:px-8 md:pt-28">
         <section
           className={cn(
-            "relative rounded-[2.5rem] bg-navy-gradient px-6 pt-8 pb-6 text-pearl md:px-14 md:pt-10 md:pb-6",
+            "relative rounded-3xl bg-navy-gradient px-5 pt-6 pb-5 text-pearl sm:rounded-[2.5rem] sm:px-8 md:px-14 md:pt-10 md:pb-6",
             activeCustomBanner && "lg:mb-28",
           )}
         >
           {category && (
-            <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-[2.5rem]">
+            <div className="pointer-events-none absolute inset-0 overflow-hidden rounded-3xl sm:rounded-[2.5rem]">
               <motion.img
                 key={category.id}
                 initial={{ opacity: 0, scale: 1.1 }}
@@ -360,7 +360,7 @@ function Shop() {
                 key={"h-" + (cat ?? "all")}
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
-                className="mt-4 font-display text-5xl md:text-6xl"
+                className="mt-3 font-display text-3xl sm:mt-4 sm:text-5xl md:text-6xl"
               >
                 {q ? (
                   <>
@@ -416,11 +416,11 @@ function Shop() {
               <div
                 onMouseEnter={() => setBannerPaused(true)}
                 onMouseLeave={() => setBannerPaused(false)}
-                className="relative mt-4 w-full shrink-0 rounded-[2rem] bg-[linear-gradient(135deg,rgba(231,190,150,0.75)_0%,rgba(255,244,228,0.92)_35%,rgba(200,142,90,0.55)_70%,rgba(231,190,150,0.8)_100%)] p-[1px] shadow-[0_22px_50px_-10px_rgba(10,18,36,0.55),0_0_18px_rgba(231,190,150,0.18)] lg:mt-0 lg:w-[65%] lg:translate-y-20"
+                className="relative mt-5 w-full shrink-0 rounded-2xl bg-[linear-gradient(135deg,rgba(231,190,150,0.75)_0%,rgba(255,244,228,0.92)_35%,rgba(200,142,90,0.55)_70%,rgba(231,190,150,0.8)_100%)] p-[1px] shadow-[0_22px_50px_-10px_rgba(10,18,36,0.55),0_0_18px_rgba(231,190,150,0.18)] sm:rounded-[2rem] lg:mt-0 lg:w-[65%] lg:translate-y-20"
               >
                 <BannerSnowLedge enabled={snowEnabled} />
-                <div className="relative overflow-hidden rounded-[calc(2rem-1px)] bg-navy-gradient ring-1 ring-inset ring-white/10 backdrop-blur-md">
-                  <div className="relative h-56 w-full overflow-hidden sm:h-70">
+                <div className="relative overflow-hidden rounded-[calc(1rem-1px)] bg-navy-gradient ring-1 ring-inset ring-white/10 backdrop-blur-md sm:rounded-[calc(2rem-1px)]">
+                  <div className="relative h-44 w-full overflow-hidden sm:h-56 lg:h-70">
                   <AnimatePresence mode="wait">
                     <motion.img
                       key={activeCustomBanner.id}

@@ -20,7 +20,7 @@ import { QuickMenu } from "@/components/shop/QuickMenu";
 import { SnowfallOverlay } from "@/components/shop/SnowfallOverlay";
 import { ScrollProgressBar } from "@/components/shop/bits";
 import { useStore } from "@/lib/store";
-import { fetchCategoriesFn, fetchProductsFn, fetchVendorsFn } from "@/lib/api";
+import { fetchCategoriesFn, fetchProductsFn, fetchVendorsFn, getUserProfileFn } from "@/lib/api";
 import { img, resolveImg } from "@/lib/images";
 
 import appCss from "../styles.css?url";
@@ -200,6 +200,16 @@ function RootComponent() {
         }
       })
       .catch(() => { });
+    const uid = useStore.getState().user?.id;
+    if (uid && uid !== "usr_demo_01") {
+      getUserProfileFn({ data: uid })
+        .then((freshUser) => {
+          if (freshUser) {
+            useStore.getState().updateUser({ gujjuCash: freshUser.gujjuCash ?? 0 });
+          }
+        })
+        .catch(() => {});
+    }
     return () => {
       ch?.close();
     };

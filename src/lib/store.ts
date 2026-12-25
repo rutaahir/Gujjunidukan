@@ -119,6 +119,7 @@ export type AuthUser = {
   role: "customer" | "vendor" | "admin" | "support";
   tier: "Standard" | "Silver" | "Gold" | "Platinum";
   points: number;
+  gujjuCash?: number;
   vendorId?: string | null;
 };
 

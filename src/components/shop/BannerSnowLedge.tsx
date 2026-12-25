@@ -46,11 +46,11 @@ export function BannerSnowLedge({ enabled }: { enabled: boolean }) {
     const PAD_X = 48; // Extra space on left & right so falling snowballs never clip
     const LEDGE_Y = 58; // Top border Y inside canvas (room above for large snowballs)
     const CANVAS_H = 260; // Room below for snowballs falling down the side of the banner
-    const CORNER_R = 32; // Matches rounded-[2rem]
     const COL_W = 3;
     const MAX_SNOW = 16;
 
     let bannerW = canvas.parentElement?.clientWidth || 640;
+    let cornerR = bannerW < 460 ? 16 : 32; // Matches rounded-2xl on mobile, rounded-[2rem] on sm+
     let canvasW = bannerW + PAD_X * 2;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     let cols = Math.max(40, Math.floor(bannerW / COL_W));
@@ -66,13 +66,13 @@ export function BannerSnowLedge({ enabled }: { enabled: boolean }) {
 
     // Exact Y coordinate of the banner's curved top border at banner-local x (0..bannerW)
     const bannerTopAt = (bx: number) => {
-      if (bx < CORNER_R) {
-        const dx = CORNER_R - bx;
-        return LEDGE_Y + CORNER_R - Math.sqrt(Math.max(0, CORNER_R * CORNER_R - dx * dx));
+      if (bx < cornerR) {
+        const dx = cornerR - bx;
+        return LEDGE_Y + cornerR - Math.sqrt(Math.max(0, cornerR * cornerR - dx * dx));
       }
-      if (bx > bannerW - CORNER_R) {
-        const dx = bx - (bannerW - CORNER_R);
-        return LEDGE_Y + CORNER_R - Math.sqrt(Math.max(0, CORNER_R * CORNER_R - dx * dx));
+      if (bx > bannerW - cornerR) {
+        const dx = bx - (bannerW - cornerR);
+        return LEDGE_Y + cornerR - Math.sqrt(Math.max(0, cornerR * cornerR - dx * dx));
       }
       return LEDGE_Y;
     };
@@ -80,6 +80,7 @@ export function BannerSnowLedge({ enabled }: { enabled: boolean }) {
     const resize = () => {
       const nextBannerW = canvas.parentElement?.clientWidth || 640;
       bannerW = nextBannerW;
+      cornerR = bannerW < 460 ? 16 : 32;
       canvasW = bannerW + PAD_X * 2;
       const nextCols = Math.max(40, Math.floor(bannerW / COL_W));
       const nextHeights = new Float32Array(nextCols);
@@ -148,10 +149,10 @@ export function BannerSnowLedge({ enabled }: { enabled: boolean }) {
       activeBall.lastBx = -1;
     };
 
-    const onPointerMove = (e: PointerEvent) => {
+    const handleMoveCoords = (clientX: number, clientY: number) => {
       const rect = canvas.getBoundingClientRect();
-      const cx = e.clientX - rect.left;
-      const cy = e.clientY - rect.top;
+      const cx = clientX - rect.left;
+      const cy = clientY - rect.top;
       const bx = cx - PAD_X;
 
       if (bx < -8 || bx > bannerW + 8 || cy < 6 || cy > LEDGE_Y + 34) {
@@ -188,9 +189,10 @@ export function BannerSnowLedge({ enabled }: { enabled: boolean }) {
         }
       }
       if (scooped > 0) {
+        const maxBallR = bannerW < 460 ? 18 : 28;
         activeBall.r = Math.min(
-          28,
-          Math.sqrt(activeBall.r * activeBall.r + scooped * 3.8),
+          maxBallR,
+          Math.sqrt(activeBall.r * activeBall.r + scooped * 3.4),
         );
       }
 
@@ -210,7 +212,15 @@ export function BannerSnowLedge({ enabled }: { enabled: boolean }) {
       }
     };
 
+    const onPointerMove = (e: PointerEvent) => handleMoveCoords(e.clientX, e.clientY);
+    const onTouchMove = (e: TouchEvent) => {
+      const t = e.touches[0];
+      if (t) handleMoveCoords(t.clientX, t.clientY);
+    };
+
     window.addEventListener("pointermove", onPointerMove, { passive: true });
+    window.addEventListener("touchmove", onTouchMove, { passive: true });
+    window.addEventListener("touchend", onPointerLeave, { passive: true });
     window.addEventListener("resize", resize);
     const ro =
       typeof ResizeObserver !== "undefined" && canvas.parentElement
@@ -222,19 +232,24 @@ export function BannerSnowLedge({ enabled }: { enabled: boolean }) {
     let tick = 0;
 
     const drawSnowball = (cx: number, cy: number, br: number, rot: number) => {
+      // Fast radial drop shadow (avoids expensive GPU shadowBlur on mobile)
+      const shadowGrad = ctx.createRadialGradient(cx, cy + br * 0.25, br * 0.5, cx, cy + br * 0.25, br * 1.35);
+      shadowGrad.addColorStop(0, "rgba(10, 22, 48, 0.26)");
+      shadowGrad.addColorStop(1, "rgba(10, 22, 48, 0)");
+      ctx.fillStyle = shadowGrad;
+      ctx.beginPath();
+      ctx.arc(cx, cy + br * 0.25, br * 1.35, 0, Math.PI * 2);
+      ctx.fill();
+
       const grad = ctx.createRadialGradient(cx - br * 0.3, cy - br * 0.3, br * 0.1, cx, cy, br);
       grad.addColorStop(0, "#ffffff");
       grad.addColorStop(0.7, "#eef6ff");
       grad.addColorStop(1, "#c5daf0");
-      ctx.save();
-      ctx.shadowColor = "rgba(10, 22, 48, 0.38)";
-      ctx.shadowBlur = 8;
       ctx.fillStyle = grad;
       ctx.beginPath();
       ctx.arc(cx, cy, br, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.shadowBlur = 0;
       ctx.fillStyle = "rgba(255,255,255,0.75)";
       for (let k = 0; k < 4; k++) {
         const a = rot + k * 1.57;
@@ -242,7 +257,6 @@ export function BannerSnowLedge({ enabled }: { enabled: boolean }) {
         ctx.arc(cx + Math.cos(a) * br * 0.45, cy + Math.sin(a) * br * 0.45, br * 0.14, 0, Math.PI * 2);
         ctx.fill();
       }
-      ctx.restore();
     };
 
     const render = () => {
@@ -309,12 +323,10 @@ export function BannerSnowLedge({ enabled }: { enabled: boolean }) {
       }
       ctx.closePath();
 
-      const driftGrad = ctx.createLinearGradient(0, LEDGE_Y - MAX_SNOW, 0, LEDGE_Y + CORNER_R);
+      const driftGrad = ctx.createLinearGradient(0, LEDGE_Y - MAX_SNOW, 0, LEDGE_Y + cornerR);
       driftGrad.addColorStop(0, "#ffffff");
       driftGrad.addColorStop(0.65, "#eef6ff");
       driftGrad.addColorStop(1, "rgba(220, 236, 252, 0.92)");
-      ctx.shadowColor = "rgba(255, 255, 255, 0.45)";
-      ctx.shadowBlur = 4;
       ctx.fillStyle = driftGrad;
       ctx.fill();
       ctx.restore();
@@ -370,6 +382,8 @@ export function BannerSnowLedge({ enabled }: { enabled: boolean }) {
     return () => {
       window.cancelAnimationFrame(rafId);
       window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("touchmove", onTouchMove);
+      window.removeEventListener("touchend", onPointerLeave);
       window.removeEventListener("resize", resize);
       ro?.disconnect();
     };
